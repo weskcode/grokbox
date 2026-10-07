@@ -43,6 +43,7 @@ public struct OllamaProvider: TextModel {
 
         Respond with JSON only, matching exactly:
         {"summary": string, "importance": "needsYou" | "worthKnowing" | "noise", "reason": string,
+         "actionLikelihood": integer from 0 to 100,
          "action": "reply" | "pay" | "attend" | "review" | "decide" | "none", "due": string, "quick": boolean}
 
         Email:
@@ -67,8 +68,44 @@ public struct OllamaProvider: TextModel {
             reason: parsed.reason,
             actionType: parsed.action.flatMap(ActionType.init(rawValue:)) ?? .none,
             dueHint: due.isEmpty || due.lowercased() == "none" || due.lowercased() == "null" ? nil : due,
-            isQuick: parsed.quick ?? false
+            isQuick: parsed.quick ?? false,
+            actionLikelihood: parsed.actionLikelihood.map(Self.fraction(fromModelNumber:))
         )
+    }
+
+    /// A model told "0 to 100" sometimes answers 0.8 meaning 80%. A value strictly
+    /// between 0 and 1 is read as already a fraction; 0 and 1 stay 0% and 1%.
+    static func fraction(fromModelNumber value: Double) -> Double {
+        value > 0 && value < 1 ? value : Triage.fraction(fromPercent: value)
+    }
+
+    public func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        guard !taxonomy.isEmpty else { return ClassifyResult(categoryKey: nil, confidence: 0, reason: "no categories defined") }
+        let prompt = """
+        \(ClassifyPrompt.instructions(for: taxonomy))
+
+        Respond with JSON only: {"categoryKey": string, "confidence": integer from 0 to 100, "reason": string}
+
+        \(ClassifyPrompt.rendered(request))
+        """
+        let body = GenerateRequest(model: model, prompt: prompt, stream: false, format: "json")
+        var urlRequest = URLRequest(url: baseURL.appending(path: "api/generate"))
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = try JSONEncoder().encode(body)
+        urlRequest.timeoutInterval = 120
+        let (data, _) = try await URLSession.shared.data(for: urlRequest)
+        let envelope = try JSONDecoder().decode(GenerateResponse.self, from: data)
+        let parsed = try JSONDecoder().decode(ClassifyOutput.self, from: Data(envelope.response.utf8))
+        return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(parsed.categoryKey),
+                              confidence: parsed.confidence.map(Self.fraction(fromModelNumber:)) ?? 0,
+                              reason: (parsed.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private struct ClassifyOutput: Decodable {
+        var categoryKey: String?
+        var confidence: Double?
+        var reason: String?
     }
 
     public func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult {
@@ -119,5 +156,6 @@ public struct OllamaProvider: TextModel {
         var action: String?
         var due: String?
         var quick: Bool?
+        var actionLikelihood: Double?
     }
 }

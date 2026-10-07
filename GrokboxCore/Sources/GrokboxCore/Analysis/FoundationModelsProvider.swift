@@ -43,7 +43,8 @@ public struct FoundationModelsProvider: TextModel {
             reason: generated.reason,
             actionType: generated.action.actionType,
             dueHint: due.isEmpty || due.lowercased() == "none" ? nil : due,
-            isQuick: generated.quick
+            isQuick: generated.quick,
+            actionLikelihood: Triage.fraction(fromPercent: Double(generated.actionLikelihood))
         )
     }
 
@@ -56,6 +57,20 @@ public struct FoundationModelsProvider: TextModel {
             throw ModelError.generation(Self.describe(error))
         }
         return CategorizeResult(category: response.content.kind.category, reason: response.content.reason)
+    }
+
+    public func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        guard !taxonomy.isEmpty else { return ClassifyResult(categoryKey: nil, confidence: 0, reason: "no categories defined") }
+        let session = LanguageModelSession(instructions: ClassifyPrompt.instructions(for: taxonomy))
+        let response: LanguageModelSession.Response<GeneratedClassification>
+        do {
+            response = try await session.respond(to: ClassifyPrompt.rendered(request), generating: GeneratedClassification.self)
+        } catch let error as LanguageModelSession.GenerationError {
+            throw ModelError.generation(Self.describe(error))
+        }
+        return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(response.content.categoryKey),
+                              confidence: Triage.fraction(fromPercent: Double(response.content.confidence)),
+                              reason: response.content.reason.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// The framework's own descriptions are opaque ("error -1"). Say what
@@ -117,6 +132,20 @@ struct GeneratedRead {
 
     @Guide(description: "true if the action takes under two minutes: a yes/no reply, confirming attendance, accepting an invitation, paying a known bill. false for reviews, documents, decisions needing thought, or anything with no action.")
     var quick: Bool
+
+    @Guide(description: "0 if nothing is asked of the reader, 100 if the message clearly demands a reply, payment or decision. A middle number when unclear.", .range(0...100))
+    var actionLikelihood: Int
+}
+
+@available(macOS 26.0, *)
+@Generable
+struct GeneratedClassification {
+    @Guide(description: "Exactly one category key from the instructions, or __review__ if none clearly fits.")
+    var categoryKey: String
+    @Guide(description: "How sure you are that the key is right: 0 to 100.", .range(0...100))
+    var confidence: Int
+    @Guide(description: "Under 8 words: the evidence.")
+    var reason: String
 }
 
 @available(macOS 26.0, *)

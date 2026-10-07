@@ -108,6 +108,16 @@ public protocol TextModel: Sendable {
     func availability() async -> ModelAvailability
     func read(_ request: ReadRequest) async throws -> ReadResult
     func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult
+    /// Picks one of the user's own categories for a sender, or abstains.
+    /// Same inputs as `categorize` (no message body), same local-only rule.
+    func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult
+}
+
+extension TextModel {
+    /// Backends that predate user categories keep compiling and answer "not supported".
+    public func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        .notSupported
+    }
 }
 
 /// A sender the heuristics could not place, with enough context to decide.
@@ -188,6 +198,10 @@ public enum ReaderPrompt {
     "50% off everything, today only" → noise
 
     reason: under 8 words, e.g. "Asks for a reply by Thursday".
+
+    actionLikelihood: a whole number from 0 to 100. 0 = nothing is asked of \
+    the reader, 100 = the message clearly demands a reply, payment or decision. \
+    Use a middle number when it is unclear whether anything is asked.
 
     action: what the reader would have to do — reply, pay, attend, review, \
     decide, or none. Use none for worthKnowing and noise.

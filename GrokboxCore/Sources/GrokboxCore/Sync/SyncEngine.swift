@@ -454,6 +454,7 @@ public final class SyncEngine {
             var done = 0
             var consecutiveModelFailures = 0
             var openMailbox: String?
+            let thresholds = CategoryTaxonomy.current.thresholds
 
             for candidate in toRead {
                 try Task.checkCancellation()
@@ -479,12 +480,14 @@ public final class SyncEngine {
                 do {
                     let result = try await model.read(request)
                     message.summary = ReaderPrompt.sanitize(result.summary)
-                    message.importance = result.importance
+                    let importance = Triage.importance(actionLikelihood: result.actionLikelihood, fallback: result.importance,
+                                                       thresholds: thresholds)
+                    message.importance = importance
                     message.importanceReason = result.reason
-                    message.actionType = result.importance == .needsYou ? result.actionType : .none
+                    message.actionType = importance == .needsYou ? result.actionType : .none
                     message.dueHint = result.dueHint
                     message.dueAt = DueDateParser.parse(result.dueHint, relativeTo: message.receivedAt)
-                    message.isQuick = result.isQuick && result.importance == .needsYou
+                    message.isQuick = result.isQuick && importance == .needsYou
                     consecutiveModelFailures = 0
                 } catch {
                     // One bad message should not sink the pass (a guardrail refusal
