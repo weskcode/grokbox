@@ -41,7 +41,7 @@ public final class MessageHeader {
     public var importanceRaw: String?
     public var importanceReason: String?
     public var readAt: Date?
-    /// 2 = needs you, 1 = worth knowing, 0 = noise or unread by the model.
+    /// 2 = needs you, 1 = worth knowing or not sure, 0 = noise or unread by the model.
     /// A non-optional integer so the Brief's predicate stays trivially indexable.
     public var briefRank: Int = 0
 
@@ -78,7 +78,7 @@ public final class MessageHeader {
             importanceRaw = newValue?.rawValue
             briefRank = switch newValue {
             case .needsYou: 2
-            case .worthKnowing: 1
+            case .worthKnowing, .unsure: 1
             default: 0
             }
         }
@@ -135,9 +135,13 @@ public final class ContactedAddress {
 
 /// What the model decided a message is. Three buckets, chosen for an ADHD
 /// reader: the only question that matters is "do I have to do something?"
+/// A fourth, `unsure`, says so out loud instead of guessing.
 public enum Importance: String, Codable, Sendable, CaseIterable {
     /// Someone is waiting on you, or there is a deadline, bill, or decision.
     case needsYou
+    /// The model could not tell whether anything is asked of you. Treated like
+    /// `needsYou` wherever mail could be lost (see `SweepGuard`).
+    case unsure
     /// Real information from a real person or service. Nothing required.
     case worthKnowing
     /// Marketing, newsletters, automated notifications.
@@ -146,6 +150,7 @@ public enum Importance: String, Codable, Sendable, CaseIterable {
     public var label: String {
         switch self {
         case .needsYou: "Needs you"
+        case .unsure: "Not sure"
         case .worthKnowing: "Worth knowing"
         case .noise: "Noise"
         }

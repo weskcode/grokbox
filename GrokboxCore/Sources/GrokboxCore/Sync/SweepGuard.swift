@@ -33,6 +33,7 @@ public enum SweepGuard {
         switch reason {
         case "look transactional": count == 1 ? "looks transactional" : "look transactional"
         case "need you": count == 1 ? "needs you" : "need you"
+        case "not sure about": "might need you"
         case "newest from this sender": "kept as the sender's newest"
         default: reason
         }
@@ -84,6 +85,8 @@ public enum SweepGuard {
                 held.append(Held(uid: fact.uid, reason: "flagged"))
             } else if fact.importance == .needsYou {
                 held.append(Held(uid: fact.uid, reason: "need you"))
+            } else if fact.importance == .unsure {
+                held.append(Held(uid: fact.uid, reason: "not sure about"))
             } else if let cutoff = recentCutoff, fact.receivedAt > cutoff {
                 held.append(Held(uid: fact.uid, reason: "too recent"))
             } else if keepNewest.contains(fact.uid) {

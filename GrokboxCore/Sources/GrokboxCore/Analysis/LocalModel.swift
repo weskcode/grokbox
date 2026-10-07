@@ -71,15 +71,21 @@ public struct ReadResult: Sendable, Equatable {
     public var dueHint: String?
     /// Can be dealt with in under two minutes.
     public var isQuick: Bool
+    /// 0...1: how clearly the message asks something of the reader. Nil when the
+    /// backend gave none (heuristics, stubs, older answers); `Triage` then keeps
+    /// `importance` as it is.
+    public var actionLikelihood: Double?
 
     public init(summary: String, importance: Importance, reason: String,
-                actionType: ActionType = .none, dueHint: String? = nil, isQuick: Bool = false) {
+                actionType: ActionType = .none, dueHint: String? = nil, isQuick: Bool = false,
+                actionLikelihood: Double? = nil) {
         self.summary = summary
         self.importance = importance
         self.reason = reason
         self.actionType = actionType
         self.dueHint = dueHint
         self.isQuick = isQuick
+        self.actionLikelihood = actionLikelihood
     }
 }
 

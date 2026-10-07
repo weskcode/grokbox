@@ -150,6 +150,7 @@ public enum PriorityScorer {
 
         switch s.importance {
         case .needsYou: score += 50
+        case .unsure: score += 35; reasons.append("might need you")
         case .worthKnowing: score += 20
         default: break
         }
