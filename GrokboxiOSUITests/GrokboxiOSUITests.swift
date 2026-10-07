@@ -9,8 +9,18 @@ final class GrokboxiOSUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["--reset", "--demo", "--stub-model", "--run-all", "--section", "brief"]
+        app.launchArguments = ["--reset", "--demo", "--stub-model", "--run-all", "--section", "brief"] + Self.displayArguments
         app.launch()
+    }
+
+    /// Optional `TEST_RUNNER_GROKBOX_UI_APPEARANCE=Dark|Light` and `TEST_RUNNER_GROKBOX_UI_TEXT_SIZE=<UIContentSizeCategory>`
+    /// for looking at the same flows in another appearance or at the largest text size.
+    static var displayArguments: [String] {
+        let env = ProcessInfo.processInfo.environment
+        var args: [String] = []
+        if let style = env["GROKBOX_UI_APPEARANCE"] { args += ["-AppleInterfaceStyle", style] }
+        if let size = env["GROKBOX_UI_TEXT_SIZE"] { args += ["-UIPreferredContentSizeCategoryName", size] }
+        return args
     }
 
     private func wait(_ element: XCUIElement, _ seconds: TimeInterval = 90, file: StaticString = #filePath, line: UInt = #line) {
