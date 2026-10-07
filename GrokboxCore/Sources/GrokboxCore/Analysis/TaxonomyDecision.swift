@@ -36,10 +36,12 @@ public enum TaxonomyDecision {
         return category
     }
 
-    /// Models answer "Finance" or " finance " for `finance`. Keys are lowercase
-    /// by validation, so folding case loses nothing.
+    /// Models answer "Finance", " finance " or "key: finance" for `finance`. Keys
+    /// are lowercase by validation, so folding case loses nothing.
     public static func normalizedKey(_ raw: String?) -> String? {
-        guard let key = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !key.isEmpty else { return nil }
-        return key
+        guard var key = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return nil }
+        if key.hasPrefix("key:") { key = String(key.dropFirst(4)) }
+        key = key.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`")))
+        return key.isEmpty ? nil : key
     }
 }

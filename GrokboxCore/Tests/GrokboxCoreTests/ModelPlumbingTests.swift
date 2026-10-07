@@ -15,11 +15,11 @@ private func sender(subjects: [String] = ["Your statement is ready"], name: Stri
 struct ClassifyPromptTests {
     @Test func listsEveryKeyDescriptionExampleAndTheReviewKey() {
         let text = ClassifyPrompt.instructions(for: taxonomy)
-        #expect(text.contains("- key: finance"))
-        #expect(text.contains("- key: kids"))
-        #expect(text.contains("Banks, cards and tax. Also loans."), "a newline in a description cannot break the list")
-        #expect(text.contains("\"Your statement is ready\"; \"Tax return\""))
-        #expect(text.contains("- key: __review__"))
+        #expect(text.contains("- finance: Banks, cards and tax. Also loans. Examples: \"Your statement is ready\"; \"Tax return\""),
+                "a newline in a description cannot break the list")
+        #expect(text.contains("- kids: School and clubs."))
+        #expect(text.contains("- __review__:"))
+        #expect(text.contains("finance, kids, __review__"))
     }
 
     @Test func treatsTheSenderAsUntrustedData() {
@@ -139,5 +139,29 @@ struct ReaderPromptTests {
         let text = ReaderPrompt.instructions
         #expect(text.contains("actionLikelihood"))
         #expect(text.contains("0 = nothing is asked of the reader, 100 = the message clearly demands a reply, payment or decision"))
+    }
+}
+
+struct AppleOnDeviceClassifyTests {
+    /// The real thing, when this Mac can run it. Skipped silently otherwise.
+    /// Asserts the shape of the answer, not which category the model prefers.
+    @Test func classifyAndReadReturnWellFormedAnswers() async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let apple = FoundationModelsProvider()
+        guard await apple.availability().isAvailable else { return }
+
+        let result = try await apple.classify(sender(), taxonomy: taxonomy)
+        #expect((0...1).contains(result.confidence))
+        if let key = result.categoryKey {
+            #expect(taxonomy.category(for: key) != nil || key == TaxonomyDecision.reviewKey, "the answer is one of the offered keys: \(key)")
+        }
+        print("APPLE classify:", result.categoryKey ?? "nil", result.confidence)
+
+        let read = try await apple.read(ReadRequest(subject: "Invoice due Friday", senderName: "Bob", senderAddress: "bob@x.example",
+                                                    senderIsKnownContact: true, receivedAt: .now,
+                                                    bodyExcerpt: "Hi, please pay the attached invoice by Friday."))
+        let likelihood = try #require(read.actionLikelihood)
+        #expect((0...1).contains(likelihood))
+        print("APPLE read likelihood:", likelihood)
     }
 }

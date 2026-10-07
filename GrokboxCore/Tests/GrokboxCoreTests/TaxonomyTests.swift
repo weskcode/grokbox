@@ -190,6 +190,9 @@ struct TaxonomyDecisionTests {
 
     @Test func keysAreNormalisedBeforeLookup() {
         #expect(TaxonomyDecision.normalizedKey("  Finance\n") == "finance")
+        #expect(TaxonomyDecision.normalizedKey("key: finance") == "finance", "echoed from the prompt")
+        #expect(TaxonomyDecision.normalizedKey("\"finance\"") == "finance")
+        #expect(TaxonomyDecision.normalizedKey("key:") == nil)
         #expect(TaxonomyDecision.normalizedKey("") == nil)
         #expect(TaxonomyDecision.normalizedKey(nil) == nil)
         #expect(TaxonomyDecision.normalizedKey("__REVIEW__") == TaxonomyDecision.reviewKey)

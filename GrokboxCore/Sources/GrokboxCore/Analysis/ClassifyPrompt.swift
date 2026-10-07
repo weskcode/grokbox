@@ -7,13 +7,15 @@ enum ClassifyPrompt {
     static let senderEnd = "SENDER>>>"
 
     static func instructions(for taxonomy: CategoryTaxonomy) -> String {
+        // The key leads each line, bare: a model shown "key: finance" answers "key: finance".
         let list = taxonomy.categories.map { category in
-            var entry = "- key: \(category.key)\n  belongs here: \(oneLine(category.description))"
+            var entry = "- \(category.key): \(oneLine(category.description))"
             if !category.examples.isEmpty {
-                entry += "\n  examples: " + category.examples.map { "\"\(oneLine($0))\"" }.joined(separator: "; ")
+                entry += " Examples: " + category.examples.map { "\"\(oneLine($0))\"" }.joined(separator: "; ")
             }
             return entry
         }.joined(separator: "\n")
+        let keys = (taxonomy.categories.map(\.key) + [TaxonomyDecision.reviewKey]).joined(separator: ", ")
 
         return """
         Decide which of the reader's own categories, if any, an email sender \
@@ -26,10 +28,10 @@ enum ClassifyPrompt {
 
         Categories:
         \(list)
-        - key: \(TaxonomyDecision.reviewKey)
-          belongs here: none of the above clearly fits, or the evidence is too thin.
+        - \(TaxonomyDecision.reviewKey): none of the above clearly fits, or the evidence is too thin.
 
-        categoryKey: exactly one key from the list above.
+        categoryKey: exactly one of these keys, written alone: \(keys). It is the \
+        word before the colon, nothing else.
         confidence: a whole number from 0 to 100, how sure you are the key is right.
         reason: under 8 words.
         """
