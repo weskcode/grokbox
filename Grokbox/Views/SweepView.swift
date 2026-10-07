@@ -24,22 +24,13 @@ struct SweepView: View {
     }
 
     private func buildPlan() -> CleanupPlan {
-        countNotSure()
+        notSureMessages = NotSureDecision.inboxCount(accountID: account.id, in: modelContext)
         let ruleMap = Dictionary(rules.map { ($0.address, $0.decision) }, uniquingKeysWith: { a, _ in a })
         let assessed = profiles.map { $0.assessment(taxonomy: state.categories.taxonomy) }.sorted { $0.score > $1.score }
         var plan = CleanupPlan.suggested(from: assessed, rules: ruleMap, policy: state.policy,
                                          overrides: RuleStore.overrides(in: modelContext))
         GuardPreview.apply(to: &plan, policy: state.policy, account: account, in: modelContext)
         return plan
-    }
-
-    /// Not sure messages in this account's inbox. Sweep never takes them (`SweepGuard`); the note says so.
-    private func countNotSure() {
-        let accountID = account.id
-        let raw = Importance.unsure.rawValue
-        notSureMessages = (try? modelContext.fetchCount(FetchDescriptor<MessageHeader>(predicate: #Predicate {
-            $0.accountID == accountID && $0.importanceRaw == raw && $0.isInInbox == true && $0.isSweptLocally == false
-        }))) ?? 0
     }
 
     var body: some View {

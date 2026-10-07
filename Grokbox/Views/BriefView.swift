@@ -411,19 +411,13 @@ struct BriefView: View {
         do {
             guard let receipt = try NotSureDecision.apply(choice, to: item.thread, in: modelContext) else { return }
             tick = Date()
-            let text: String
-            switch choice {
-            case .needsMe:
-                let inNow = needsYou.prefix(Self.nowLimit).contains { shown in shown.thread.contains { m in item.thread.contains { $0 === m } } }
-                text = "\(who) moved to \(inNow ? "Now" : "Then")."
-            case .notForMe:
-                text = "\(who) moved to Worth knowing."
-            }
+            let inNow = needsYou.prefix(Self.nowLimit).contains { shown in shown.thread.contains { m in item.thread.contains { $0 === m } } }
+            let text = NotSureDecision.confirmation(choice, who: who, movedToNow: inNow)
             toast = Toast(text: text, receipt: receipt)
             AccessibilityNotification.Announcement(text).post()
         } catch {
-            toast = Toast(text: "Couldn't save that. Nothing was changed.", isError: true)
-            AccessibilityNotification.Announcement("Couldn't save that. Nothing was changed.").post()
+            toast = Toast(text: NotSureDecision.saveFailure, isError: true)
+            AccessibilityNotification.Announcement(NotSureDecision.saveFailure).post()
         }
     }
 
@@ -435,7 +429,7 @@ struct BriefView: View {
             if let receipt = toast.receipt {
                 Button("Undo") {
                     do { try receipt.undo(in: modelContext); tick = Date(); self.toast = nil }
-                    catch { self.toast = Toast(text: "Couldn't undo that. Nothing was changed.", isError: true) }
+                    catch { self.toast = Toast(text: NotSureDecision.undoFailure, isError: true) }
                 }
                 .accessibilityLabel("Undo: \(toast.text)")
                 .accessibilityIdentifier("briefUndo")
@@ -448,7 +442,7 @@ struct BriefView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.25)))
         .padding(.bottom, 12)
         .task(id: toast.id) {
-            // Long enough to read and to reach Undo; it never disappears while a pointer is on it.
+            // Long enough to read and to reach Undo.
             try? await Task.sleep(for: .seconds(12))
             if self.toast?.id == toast.id { self.toast = nil }
         }
