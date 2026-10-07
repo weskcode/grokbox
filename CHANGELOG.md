@@ -7,6 +7,17 @@ All notable changes to Grokbox are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Engine support for your own sender categories, with no screen for it yet.
+  A category has a name, a description, up to five examples, and a choice
+  between "file out of the inbox" and "tag only". The on-device model picks
+  one for each sender or says it is not sure, from the sender and a few
+  subjects only. Nothing is sent anywhere, and nothing is swept without your
+  approval. See ADR-0025.
+- A "Not sure" band for messages. The model now rates how clearly a message
+  asks something of you. A middle score marks the message "Not sure" instead
+  of guessing. Sweep holds those messages back like ones that need you, and
+  priority scoring ranks them between "Worth knowing" and "Needs you". The
+  Brief does not list them yet.
 - STARTTLS, which Proton Mail Bridge uses by default and many servers offer
   on port 143. The upgrade is required: if a server does not offer it,
   refuses it, sends data before encryption starts, or presents a certificate

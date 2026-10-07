@@ -528,3 +528,104 @@ recommended automation tool; exporting anything beyond what
 `SenderCluster` already computes on-device.
 
 ---
+
+## ADR-0025 — User-defined categories and a not-sure band
+
+**Status:** accepted for the engine. There is no settings screen for it yet.
+
+Two changes, both made on this Mac and both inspired by the triage design of
+[jev-mail](https://github.com/vynnlee/jev-mail) (MIT). Grokbox is GPL-3.0 and
+copies none of its code; only the decision table is borrowed.
+
+**1. Categories the user defines.** A `UserCategory` has a key
+(`^[a-z0-9][a-z0-9_-]*$`, at most 32 characters), a label, a description,
+up to five examples, and a `fileOutOfInbox` flag. A `CategoryTaxonomy` holds up
+to 12 of them plus the three thresholds below, is validated by
+`CategoryTaxonomy.validate()`, and is stored as JSON in `UserDefaults` under
+`grokbox.categoryTaxonomy`. It is empty by default, and an empty taxonomy
+changes nothing.
+
+The local model (Apple's, or Ollama) is shown each category's key, description
+and examples plus the reserved key `__review__`, and answers with one key and a
+confidence, or abstains. `TaxonomyDecision.resolve` turns that answer into a
+category or into nothing: a confidence below `categoryConfidence`, an unknown
+key, the key `__review__` and no key all leave the sender unsorted. Labels
+cannot reuse a built-in name or folder (People, Receipts, Notifications,
+Newsletters, Promotions, Unsorted, Review, Not sure), so `Grokbox/<label>`
+never collides with a built-in folder.
+
+The answer is stored on `SenderProfile` as `userCategoryKey` and
+`userCategoryEvidence`. Per ADR-0021 these are additive optional properties, so
+the schema version moves to 1.2.0 with no migration stage. A key the taxonomy
+no longer has resolves to no category; the sender is asked again on the next
+pass. An abstain stores a nil key with the evidence "Not sure which of your
+categories fits", so it is not asked again every run until the user resets
+(`SenderProfileBuilder.resetUserCategories`).
+
+What a category does, fail-closed:
+
+- `Recommender.recommend` applies the existing guards first: a person, an
+  address you have written to, flagged mail and receipts keep their built-in
+  treatment. Otherwise a category yields "File automatically" when
+  `fileOutOfInbox` is true and "Keep" when it is false.
+- `CleanupPlan.Item` picks its folder in this order: the sender's own custom
+  folder, then `Grokbox/<label>`, then the built-in category folder.
+- Nothing becomes automatic. A recommendation is advice, and ADR-0007 still
+  holds: no sweep happens without a rule or a click from the user.
+
+**2. A not-sure band.** The reader pass now asks the model for an action
+likelihood, a whole number from 0 to 100 that Grokbox stores as 0 to 1.
+`Triage.importance` decides from it:
+
+| Action likelihood | Result |
+|---|---|
+| at or above `actionRequired` (0.55) | needs you |
+| above `actionNotRequired` (0.20), below `actionRequired` | not sure (`Importance.unsure`) |
+| at or below `actionNotRequired` (0.20) | not action: the model's own call, except that a needs-you call becomes worth knowing |
+| none (heuristics, stubs, older answers) | the model's own call, unchanged |
+
+`.unsure` sits between worth knowing and needs you everywhere it matters.
+`SweepGuard` holds an `.unsure` message exactly as it holds a needs-you one
+(ADR-0014), because a message the model could not judge is the one most likely
+to be lost by a bulk sweep. `PriorityScorer` gives it 35 points, between worth
+knowing (20) and needs you (50), with the reason "might need you". The inbox
+digest is unchanged: it counts needs-you and worth-knowing only, and an unsure
+message is in neither count.
+
+**Why local only.** The taxonomy is free text the user wrote about their own
+life ("school emails for Mia, Lincoln Elementary"). It is read by the on-device
+model and stored in `UserDefaults` in the sandbox container. It adds no
+network destination and no new dependency. The model sees the same inputs as
+for `categorize`: sender name and address, at most three recent subjects, and
+counts. Never a message body. The sender text is fenced between `<<<SENDER` and
+`SENDER>>>` and the prompt tells the model to treat it as data, the same
+stance as `ReaderPrompt` takes with `<<<EMAIL BODY`.
+
+**Why the Jev fallback does not see the taxonomy.** ADR-0023 scopes Jev to one
+question (what built-in kind of sender is this) and one payload (address and a
+few subjects). Sending category names and descriptions would widen that payload
+to text the user never agreed to share. Jev's fallback path is unchanged and
+`RemoteCategorizer` has no way to receive a taxonomy.
+
+**The limit, stated plainly.** A small local model's confidence is not a
+calibrated probability. In one run on the developer's Mac the Apple on-device
+model answered 100 for both a bank-statement sender and an invoice request.
+That is one sample, not a measurement, but it shows the number ranks more than
+it measures. The defaults (0.55, 0.20, 0.60) are starting points, to be tuned
+on the demo corpus and then on real mail. The Ollama path accepts a value
+strictly between 0 and 1 as already a fraction, because small models sometimes
+ignore "0 to 100".
+
+**Not done here.** A settings screen; any use of the taxonomy by the Jev
+fallback; reading message bodies to categorize; automatic sweeping based on a
+category; tuning the thresholds; a rules-based `classify` for the demo reader.
+A category can also only be assigned during a read pass, so a sender is not
+sorted until there is mail to read, unless the caller runs
+`SyncEngine.classifyIntoUserCategories` itself.
+
+The Brief screens list needs-you and worth-knowing messages only, so until they
+gain a "Not sure" section an unsure message is in the inbox, held by the sweep
+guard, and absent from the Brief. That section has to ship with, or before,
+this engine change.
+
+---
