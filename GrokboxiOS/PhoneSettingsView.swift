@@ -15,6 +15,17 @@ struct PhoneSettingsView: View {
     @AppStorage("grokbox.notify") private var notify = false
 
     var body: some View {
+        // The failure banner sits above the categories, and Sort my senders again below them. Without
+        // this the banner appears off screen, where the person who pressed the button cannot see it.
+        ScrollViewReader { proxy in
+            form
+                .onChange(of: state.categories.resortState) { _, new in
+                    if case .failed = new { withAnimation { proxy.scrollTo(PhoneCategoriesSections.bannerID, anchor: .top) } }
+                }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section("Accounts") {
                 ForEach(accounts) { account in
@@ -46,6 +57,7 @@ struct PhoneSettingsView: View {
                     .onChange(of: notify) { _, on in if on { NotificationService.requestPermission() } }
             }
             CleanupPolicyEditor(policy: Bindable(state).policy)
+            PhoneCategoriesSections(state: state, accounts: accounts)
             Section("Jev cloud fallback (optional)") {
                 Toggle("Ask Jev about senders the local model still can't place", isOn: Bindable(state).jevSettings.enabled)
                     .disabled(!hasJevKey)

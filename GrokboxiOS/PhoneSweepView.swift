@@ -12,6 +12,7 @@ struct PhoneSweepView: View {
     /// empty, and staying empty is worse than being wrong.
     @Query private var profiles: [SenderProfile]
     @State private var plan: CleanupPlan?
+    @State private var notSureMessages = 0
 
     init(account: MailAccount) {
         self.account = account
@@ -51,7 +52,8 @@ struct PhoneSweepView: View {
             }
             if let plan {
                 ForEach(plan.byFolder, id: \.folder) { group in
-                    Section("\(group.category.label) → \(group.folder)") {
+                    let title = SweepGroupHeader.make(folder: group.folder, representative: group.category, taxonomy: state.categories.taxonomy)
+                    Section("\(title.title)\(title.isUserCategory ? " (yours)" : "") → \(group.folder)") {
                         ForEach(group.items) { item in
                             Toggle(isOn: binding(for: item.id)) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -62,6 +64,14 @@ struct PhoneSweepView: View {
                         }
                     }
                 }
+                if notSureMessages > 0 {
+                    Section {
+                        Label("\(notSureMessages.formatted()) message\(notSureMessages == 1 ? " is" : "s are") Not sure. They are not in this plan and stay in your inbox until you decide.",
+                              systemImage: "questionmark.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("sweepNotSureNote")
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -69,13 +79,15 @@ struct PhoneSweepView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: account.id) { plan = buildPlan() }
         .onChange(of: state.policy) { plan = buildPlan() }
+        .onChange(of: state.categories.taxonomy) { plan = buildPlan() }
         .onChange(of: profiles.map(\.updatedAt)) { plan = buildPlan() }
         .onChange(of: rules.count) { plan = buildPlan() }
         .refreshable { plan = buildPlan() }
     }
 
     private func buildPlan() -> CleanupPlan {
-        let assessed = SenderProfileBuilder.assessments(for: account, in: modelContext)
+        notSureMessages = NotSureDecision.inboxCount(accountID: account.id, in: modelContext)
+        let assessed = SenderProfileBuilder.assessments(for: account, in: modelContext, taxonomy: state.categories.taxonomy)
         let ruleMap = Dictionary(rules.map { ($0.address, $0.decision) }, uniquingKeysWith: { a, _ in a })
         var plan = CleanupPlan.suggested(from: assessed, rules: ruleMap, policy: state.policy,
                                          overrides: RuleStore.overrides(in: modelContext))

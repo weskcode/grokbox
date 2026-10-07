@@ -78,6 +78,7 @@ struct PhoneSendersView: View {
                 Spacer()
                 Text("\(p.messageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
+            filedAs(p)
             HStack(spacing: 6) {
                 Image(systemName: p.category.icon).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(p.category.label).font(.caption).foregroundStyle(.secondary)
@@ -91,7 +92,7 @@ struct PhoneSendersView: View {
             Text(p.recommendationReason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(p.displayName), \(p.messageCount) messages, \(p.category.label). \(p.recommendation.label). \(p.recommendationReason)")
+        .accessibilityLabel("\(p.displayName), \(p.messageCount) messages, \(p.category.label). \(filedAsSpoken(p))\(p.recommendation.label). \(p.recommendationReason)")
         .swipeActions(edge: .trailing) {
             Button { RuleStore.set(.sweep, for: p.address, in: modelContext) } label: { Label("Always sweep", systemImage: "wind") }.tint(.orange)
             Button { RuleStore.set(.keep, for: p.address, in: modelContext) } label: { Label("Keep", systemImage: "pin") }.tint(.blue)
@@ -117,6 +118,26 @@ struct PhoneSendersView: View {
             }
         }
     }
+
+    /// "Filed as Finance (82%)", "Not sure which category", or nothing when no category applies.
+    @ViewBuilder
+    private func filedAs(_ p: SenderProfile) -> some View {
+        if let own = taxonomy.category(for: p.userCategoryKey) {
+            let percent = p.userCategoryPercent.map { " (\($0)%)" } ?? ""
+            Label("Filed as \(own.label)\(percent)", systemImage: "folder").font(.caption).foregroundStyle(.secondary)
+        } else if p.isUnsureWhichCategory(taxonomy: taxonomy) {
+            Label("Not sure which category", systemImage: "questionmark.circle").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func filedAsSpoken(_ p: SenderProfile) -> String {
+        if let own = taxonomy.category(for: p.userCategoryKey) {
+            return "Filed as \(own.label)\(p.userCategoryPercent.map { ", \($0) percent" } ?? ""). "
+        }
+        return p.isUnsureWhichCategory(taxonomy: taxonomy) ? "Not sure which category. " : ""
+    }
+
+    private var taxonomy: CategoryTaxonomy { state.categories.taxonomy }
 
     private func unsubscribe(_ p: SenderProfile) async {
         let result = await UnsubscribeService.unsubscribe(from: p.assessment.cluster)
