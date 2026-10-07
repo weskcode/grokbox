@@ -5,7 +5,8 @@ import SwiftData
 ///
 /// Every change so far has been *additive* — new optional properties with no
 /// default — which SwiftData migrates in place without a stage. The version
-/// identifier is bumped so the store records which shape wrote it.
+/// identifier is bumped so the store records which shape wrote it. 1.2.0 added
+/// `SenderProfile.userCategoryKey` and `userCategoryEvidence`.
 ///
 /// **A breaking change needs more than a bump here.** A `VersionedSchema` is
 /// only meaningfully distinct if it declares its *own copies* of the model
@@ -20,7 +21,7 @@ import SwiftData
 /// 3. Add a `.custom` or `.lightweight` stage between them, and a test that
 ///    writes with the old namespace and reads with the new one.
 public enum GrokboxSchemaV1: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(1, 1, 0) }
+    public static var versionIdentifier: Schema.Version { Schema.Version(1, 2, 0) }
     public static var models: [any PersistentModel.Type] {
         [MailAccount.self, MessageHeader.self, ContactedAddress.self, CleanupAction.self,
          SenderRule.self, MailboxSnapshot.self, SenderProfile.self, InboxDigest.self]

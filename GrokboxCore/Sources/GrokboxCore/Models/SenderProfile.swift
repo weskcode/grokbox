@@ -45,6 +45,13 @@ public final class SenderProfile {
     public var categoryConfident: Bool = false
     public var categoryFromModel: Bool = false
 
+    /// The user's own category (see `CategoryTaxonomy`), by key. Additive and
+    /// optional with no default, so existing stores open unchanged (ADR-0021).
+    /// Nil key with nil evidence: never asked. Nil key with evidence: asked and
+    /// the model was not sure, so it is not asked again until a reset.
+    public var userCategoryKey: String?
+    public var userCategoryEvidence: String?
+
     public var recommendationRaw: String = Recommendation.review.rawValue
     public var recommendationReason: String = ""
 
@@ -77,18 +84,24 @@ public final class SenderProfile {
     }
 
     /// The value type the plan, executor, and unsubscribe service work with.
-    public var cluster: SenderCluster {
+    public var cluster: SenderCluster { cluster(taxonomy: .current) }
+
+    /// A stored key the taxonomy no longer has resolves to no user category.
+    public func cluster(taxonomy: CategoryTaxonomy) -> SenderCluster {
         SenderCluster(
             address: address, displayName: displayName, domain: domain, mailbox: mailbox,
             uids: pendingUIDs, unreadUIDs: [], messageCount: messageCount, unreadCount: unreadCount,
             flaggedCount: flaggedCount, sweptCount: sweptCount, newest: newest, oldest: oldest,
             hasUnsubscribeLink: hasUnsubscribeLink, unsubscribeValue: unsubscribeValue,
             supportsOneClickUnsubscribe: supportsOneClickUnsubscribe, everContacted: everContacted,
-            sampleSubjects: sampleSubjects, category: category
+            sampleSubjects: sampleSubjects, category: category,
+            userCategory: taxonomy.category(for: userCategoryKey)
         )
     }
 
-    public var assessment: SenderAssessment {
-        SenderAssessment(cluster: cluster, verdict: verdict, score: score, reasons: reasons)
+    public var assessment: SenderAssessment { assessment(taxonomy: .current) }
+
+    public func assessment(taxonomy: CategoryTaxonomy) -> SenderAssessment {
+        SenderAssessment(cluster: cluster(taxonomy: taxonomy), verdict: verdict, score: score, reasons: reasons)
     }
 }

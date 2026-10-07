@@ -177,7 +177,10 @@ public enum Recommender {
         public var reason: String
     }
 
-    public static func recommend(_ assessment: SenderAssessment, category: SenderCategory) -> Result {
+    /// A `userCategory` only applies after the guards below: someone you write
+    /// to, mail you flagged and receipts keep their built-in treatment, so a
+    /// category can never file mail those guards would have kept in the inbox.
+    public static func recommend(_ assessment: SenderAssessment, category: SenderCategory, userCategory: UserCategory? = nil) -> Result {
         let c = assessment.cluster
         let unreadPct = Int(c.unreadRatio * 100)
         let never = c.unreadCount == c.messageCount && c.messageCount >= 3
@@ -190,6 +193,11 @@ public enum Recommender {
         }
         if category == .transactional {
             return Result(recommendation: .keep, reason: "Receipts and records are worth keeping findable.")
+        }
+
+        if let userCategory {
+            return Result(recommendation: userCategory.fileOutOfInbox ? .fileAutomatically : .keep,
+                          reason: "Matches your “\(userCategory.label)” category.")
         }
 
         switch category {

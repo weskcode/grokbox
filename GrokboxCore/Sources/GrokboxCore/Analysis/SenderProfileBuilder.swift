@@ -25,7 +25,8 @@ public enum SenderProfileBuilder {
     }
 
     @discardableResult
-    public static func rebuild(for account: MailAccount, in context: ModelContext, analyzer: any Analyzer = HeuristicAnalyzer()) throws -> Int {
+    public static func rebuild(for account: MailAccount, in context: ModelContext, analyzer: any Analyzer = HeuristicAnalyzer(),
+                               taxonomy: CategoryTaxonomy = .current) throws -> Int {
         let accountID = account.id
         var descriptor = FetchDescriptor<MessageHeader>(predicate: #Predicate { $0.accountID == accountID })
         descriptor.propertiesToFetch = [
@@ -100,7 +101,9 @@ public enum SenderProfileBuilder {
                 profile.categoryConfident = categorised.confident
                 profile.categoryFromModel = false
             }
-            let advice = Recommender.recommend(assessment, category: profile.category)
+            // `apply` leaves the user-category fields alone, so a rebuild keeps them.
+            let advice = Recommender.recommend(assessment, category: profile.category,
+                                               userCategory: taxonomy.category(for: profile.userCategoryKey))
             profile.recommendation = advice.recommendation
             profile.recommendationReason = advice.reason
         }
@@ -157,8 +160,9 @@ public enum SenderProfileBuilder {
         return (try? context.fetch(FetchDescriptor<SenderProfile>(predicate: #Predicate { $0.accountID == accountID }))) ?? []
     }
 
-    public static func assessments(for account: MailAccount, in context: ModelContext) -> [SenderAssessment] {
-        profiles(for: account, in: context).map(\.assessment).sorted { lhs, rhs in
+    public static func assessments(for account: MailAccount, in context: ModelContext,
+                                   taxonomy: CategoryTaxonomy = .current) -> [SenderAssessment] {
+        profiles(for: account, in: context).map { $0.assessment(taxonomy: taxonomy) }.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             return lhs.cluster.messageCount > rhs.cluster.messageCount
         }
@@ -174,7 +178,36 @@ public enum SenderProfileBuilder {
         profile.categoryEvidence = evidence
         profile.categoryConfident = true
         profile.categoryFromModel = true
-        let advice = Recommender.recommend(profile.assessment, category: category)
+        refreshRecommendation(of: profile, taxonomy: .current)
+    }
+
+    /// Records the answer of the user-category pass. A nil `category` records
+    /// that the model was asked and was not sure, so the sender is not asked again.
+    public static func setUserCategory(_ category: UserCategory?, evidence: String, on profile: SenderProfile,
+                                       taxonomy: CategoryTaxonomy = .current) {
+        profile.userCategoryKey = category?.key
+        profile.userCategoryEvidence = evidence
+        refreshRecommendation(of: profile, taxonomy: taxonomy)
+    }
+
+    /// Forgets every user-category answer for an account, so the next pass
+    /// sorts all senders again. Returns how many senders had an answer.
+    @discardableResult
+    public static func resetUserCategories(for account: MailAccount, in context: ModelContext,
+                                           taxonomy: CategoryTaxonomy = .current) -> Int {
+        var cleared = 0
+        for profile in profiles(for: account, in: context) where profile.userCategoryKey != nil || profile.userCategoryEvidence != nil {
+            profile.userCategoryKey = nil
+            profile.userCategoryEvidence = nil
+            refreshRecommendation(of: profile, taxonomy: taxonomy)
+            cleared += 1
+        }
+        return cleared
+    }
+
+    private static func refreshRecommendation(of profile: SenderProfile, taxonomy: CategoryTaxonomy) {
+        let advice = Recommender.recommend(profile.assessment(taxonomy: taxonomy), category: profile.category,
+                                           userCategory: taxonomy.category(for: profile.userCategoryKey))
         profile.recommendation = advice.recommendation
         profile.recommendationReason = advice.reason
         profile.updatedAt = Date()

@@ -26,6 +26,8 @@ public struct SenderCluster: Identifiable, Sendable, Hashable {
     public var everContacted: Bool
     public var sampleSubjects: [String]
     public var category: SenderCategory
+    /// The user's own category for this sender, when one applies.
+    public var userCategory: UserCategory?
 
     public var unreadRatio: Double {
         messageCount > 0 ? Double(unreadCount) / Double(messageCount) : 0
@@ -50,7 +52,8 @@ public struct SenderCluster: Identifiable, Sendable, Hashable {
         uids: [UInt32], unreadUIDs: [UInt32], messageCount: Int, unreadCount: Int,
         flaggedCount: Int, sweptCount: Int, newest: Date, oldest: Date,
         hasUnsubscribeLink: Bool, unsubscribeValue: String?, supportsOneClickUnsubscribe: Bool,
-        everContacted: Bool, sampleSubjects: [String], category: SenderCategory = .unknown
+        everContacted: Bool, sampleSubjects: [String], category: SenderCategory = .unknown,
+        userCategory: UserCategory? = nil
     ) {
         self.address = address
         self.displayName = displayName
@@ -70,6 +73,7 @@ public struct SenderCluster: Identifiable, Sendable, Hashable {
         self.everContacted = everContacted
         self.sampleSubjects = sampleSubjects
         self.category = category
+        self.userCategory = userCategory
     }
 }
 

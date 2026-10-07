@@ -510,9 +510,14 @@ public final class SyncEngine {
             let sorted = await categorizeUnsorted(account: account, model: model, cloudFallback: JevCategorizerFactory.current(), limit: 40)
             try Task.checkCancellation()
 
+            // Local model only: the Jev fallback above never sees the taxonomy (ADR-0025).
+            let filed = await classifyIntoUserCategories(account: account, model: model, limit: 40)
+            try Task.checkCancellation()
+
             account.lastReadAt = Date()
             try modelContext.save()
-            phase = .finished("Read \(done) messages with \(model.name)" + (sorted > 0 ? ", sorted \(sorted) senders" : ""))
+            phase = .finished("Read \(done) messages with \(model.name)" + (sorted > 0 ? ", sorted \(sorted) senders" : "")
+                              + (filed > 0 ? ", filed \(filed) into your categories" : ""))
         } catch is CancellationError {
             try? modelContext.save()
             phase = .idle
@@ -557,6 +562,50 @@ public final class SyncEngine {
         }
         try? modelContext.save()
         return done
+    }
+
+    /// Asks the local model which of the user's categories each sender fits.
+    /// Public so a "re-sort" can run it on its own after `resetUserCategories`.
+    ///
+    /// A sender is a candidate when it was never asked, or when its stored key
+    /// is no longer in the taxonomy. An abstain is recorded, so it is not
+    /// asked again every run. A failure for one sender leaves it unasked and
+    /// moves on. Returns how many senders landed in a category.
+    public func classifyIntoUserCategories(account: MailAccount, model: any TextModel, taxonomy: CategoryTaxonomy = .current,
+                                           limit: Int = 40) async -> Int {
+        guard !taxonomy.isEmpty else { return 0 }
+        let candidates = SenderProfileBuilder.profiles(for: account, in: modelContext)
+            .filter { ($0.userCategoryKey == nil && $0.userCategoryEvidence == nil)
+                || ($0.userCategoryKey != nil && taxonomy.category(for: $0.userCategoryKey) == nil) }
+            .sorted { $0.messageCount > $1.messageCount }
+            .prefix(limit)
+        var filed = 0
+        for profile in candidates {
+            guard !Task.isCancelled else { break }
+            let request = CategorizeRequest(
+                displayName: profile.displayName, address: profile.address, sampleSubjects: profile.sampleSubjects,
+                messageCount: profile.messageCount, unreadRatio: profile.unreadRatio, hasUnsubscribeLink: profile.hasUnsubscribeLink
+            )
+            guard let result = try? await model.classify(request, taxonomy: taxonomy) else { continue }
+            // This backend cannot classify: asking again would only mark every sender "not sure".
+            if result == .notSupported { break }
+            if let category = TaxonomyDecision.resolve(result, in: taxonomy) {
+                SenderProfileBuilder.setUserCategory(category, evidence: Self.userCategoryEvidence(for: category, result), on: profile, taxonomy: taxonomy)
+                filed += 1
+            } else {
+                SenderProfileBuilder.setUserCategory(nil, evidence: Self.userCategoryAbstainEvidence, on: profile, taxonomy: taxonomy)
+            }
+        }
+        try? modelContext.save()
+        return filed
+    }
+
+    static let userCategoryAbstainEvidence = "Not sure which of your categories fits"
+
+    static func userCategoryEvidence(for category: UserCategory, _ result: ClassifyResult) -> String {
+        let percent = Int((result.confidence * 100).rounded())
+        let reason = String(result.reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        return "Matched “\(category.label)” (\(percent)%)" + (reason.isEmpty ? "" : ": \(reason)")
     }
 
     // MARK: - Queries

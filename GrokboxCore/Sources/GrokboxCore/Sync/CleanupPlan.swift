@@ -31,7 +31,8 @@ public struct CleanupPlan: Sendable {
         public var messageCount: Int { guardedCount ?? cluster.pendingUIDs.count }
 
         /// Where the swept mail goes — the sender's custom folder if one is
-        /// set (see `RuleStore.setCustomFolder`), else the category's folder.
+        /// set (see `RuleStore.setCustomFolder`), else the user's own category
+        /// folder, else the built-in category's folder.
         public var folder: String
 
         public init(cluster: SenderCluster, isEnabled: Bool = true, archive: Bool = true, markRead: Bool = true,
@@ -44,7 +45,7 @@ public struct CleanupPlan: Sendable {
             self.isFromRule = isFromRule
             self.disposition = disposition
             self.unsubscribe = unsubscribe
-            self.folder = folder ?? cluster.category.folderName
+            self.folder = folder ?? cluster.userCategory.map { "Grokbox/\($0.label)" } ?? cluster.category.folderName
         }
     }
 
