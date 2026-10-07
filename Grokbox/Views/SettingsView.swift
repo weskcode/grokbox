@@ -32,6 +32,17 @@ struct SettingsView: View {
     @State private var hasJevKey = false
 
     var body: some View {
+        // The failure banner sits above the categories, and Sort my senders again below them. Without
+        // this the banner appears off screen, where the person who pressed the button cannot see it.
+        ScrollViewReader { proxy in
+            form
+                .onChange(of: state.categories.resortState) { _, new in
+                    if case .failed = new { withAnimation { proxy.scrollTo(CategoriesSections.bannerID, anchor: .top) } }
+                }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section("Reading model") {
                 // A real radio group: the whole label is the hit target, with

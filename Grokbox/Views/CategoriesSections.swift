@@ -16,6 +16,8 @@ struct CategoriesSections: View {
     @State private var deletionNote: String?
     @State private var sortTask: Task<Void, Never>?
 
+    static let bannerID = "resortFailedBanner"
+
     private var editor: CategoryEditor { state.categories }
 
     var body: some View {
@@ -167,7 +169,8 @@ struct CategoriesSections: View {
                 .disabled(state.isBusy)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("resortFailedBanner")
+        .id(Self.bannerID)
+        .accessibilityIdentifier(Self.bannerID)
         .listRowBackground(Color.orange.opacity(0.14))
     }
 
@@ -312,7 +315,7 @@ private struct CategoryFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("Name") {
+            FieldRow("Name") {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("Name", text: $draft.label, prompt: Text("Finance"))
                         .labelsHidden().multilineTextAlignment(.leading)
@@ -322,7 +325,7 @@ private struct CategoryFields: View {
                     errorText(message(for: .name))
                 }
             }
-            LabeledContent("What it covers") {
+            FieldRow("What it covers") {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("What it covers", text: $draft.description, prompt: Text("Hotels and flights for work trips"), axis: .vertical)
                         .labelsHidden().multilineTextAlignment(.leading)
@@ -333,7 +336,7 @@ private struct CategoryFields: View {
                     errorText(message(for: .covers))
                 }
             }
-            LabeledContent("Examples (\(draft.examples.count) of \(Self.maxExamples))") {
+            FieldRow("Examples (\(draft.examples.count) of \(Self.maxExamples))") {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(draft.examples.indices, id: \.self) { index in
                         HStack {
@@ -355,7 +358,7 @@ private struct CategoryFields: View {
                     errorText(message(for: .examples))
                 }
             }
-            LabeledContent("") {
+            FieldRow("") {
                 VStack(alignment: .leading, spacing: 2) {
                     Toggle("Keep these out of the inbox", isOn: $draft.fileOutOfInbox)
                         .accessibilityIdentifier("categoryOutOfInbox")
@@ -378,6 +381,25 @@ private struct CategoryFields: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Problem: \(text)")
             .accessibilityAddTraits(.isStaticText)
+        }
+    }
+}
+
+/// A label column and a content column of fixed proportions. `LabeledContent` sizes its content to the
+/// widest line in it, so a long error message under the name made the name field itself jump wider.
+private struct FieldRow<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: Content
+
+    init(_ label: String, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label).frame(width: 160, alignment: .leading).accessibilityHidden(label.isEmpty)
+            content.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
