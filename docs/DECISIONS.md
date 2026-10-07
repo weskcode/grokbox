@@ -531,7 +531,7 @@ recommended automation tool; exporting anything beyond what
 
 ## ADR-0025 — User-defined categories and a not-sure band
 
-**Status:** accepted for the engine. There is no settings screen for it yet.
+**Status:** accepted. Settings edits the categories and the three "how sure" words; the Brief lists Not sure rows; Senders shows "Filed as"; Sweep titles a group with the category name. Mac and phone.
 
 Two changes, both made on this Mac and both inspired by the triage design of
 [jev-mail](https://github.com/vynnlee/jev-mail) (MIT). Grokbox is GPL-3.0 and

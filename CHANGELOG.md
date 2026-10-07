@@ -7,17 +7,24 @@ All notable changes to Grokbox are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
-- Engine support for your own sender categories, with no screen for it yet.
-  A category has a name, a description, up to five examples, and a choice
-  between "file out of the inbox" and "tag only". The on-device model picks
-  one for each sender or says it is not sure, from the sender and a few
-  subjects only. Nothing is sent anywhere, and nothing is swept without your
-  approval. See ADR-0025.
-- A "Not sure" band for messages. The model now rates how clearly a message
-  asks something of you. A middle score marks the message "Not sure" instead
-  of guessing. Sweep holds those messages back like ones that need you, and
-  priority scoring ranks them between "Worth knowing" and "Needs you". The
-  Brief does not list them yet.
+- Your own sender categories, in Settings after the cleanup policy. Give a
+  category a name, a one-sentence description and up to five examples, and
+  choose whether its senders are suggested for filing out of the inbox. The
+  on-device model files each sender into one of them or says it is not sure,
+  from the sender and a few subjects only. Your categories stay on this
+  device and the Jev fallback never sees them. Nothing is swept without your
+  approval. Three menus in words ("Only a little sure", "Fairly sure", "Very
+  sure") set how sure the model has to be, and "Sort my senders again" asks it
+  again for every sender. Senders shows "Filed as Finance (82%)", and on the
+  Mac a strip with Not sure first. Sweep titles a group with your category
+  name. Phone and Mac. See ADR-0025.
+- A "Not sure" section in the Brief, under Now and Then and above Worth
+  knowing. The model rates how clearly a message asks something of you, and a
+  middle score marks the message "Not sure" instead of guessing. Each row says
+  why, and has "Needs me" (counts it as needing you, so it joins Now or Then)
+  and "Not for me" (moves it to Worth knowing; it is never hidden), with Undo.
+  Not sure messages take no Now slot. Sweep holds them back like ones that
+  need you and says how many.
 - STARTTLS, which Proton Mail Bridge uses by default and many servers offer
   on port 143. The upgrade is required: if a server does not offer it,
   refuses it, sends data before encryption starts, or presents a certificate
@@ -33,6 +40,8 @@ All notable changes to Grokbox are recorded here. The format follows
   octal, IPv6), and forms that post what you type.
 
 ### Changed
+- "Erase everything Grokbox knows" also forgets your categories and how sure
+  you asked Grokbox to be.
 - The app lock locks again when Grokbox is hidden, the screen locks, or the
   Mac sleeps, and on iPhone whenever it goes to the background. It used to
   lock once per launch. The menu-bar summary is hidden while locked.
