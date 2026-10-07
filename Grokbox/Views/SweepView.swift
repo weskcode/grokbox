@@ -14,6 +14,7 @@ struct SweepView: View {
     @State private var plan: CleanupPlan?
     @State private var markRead = true
     @State private var drillDown: SenderProfile?
+    @State private var notSureMessages = 0
 
     init(account: MailAccount, state: AppState) {
         self.account = account
@@ -23,12 +24,22 @@ struct SweepView: View {
     }
 
     private func buildPlan() -> CleanupPlan {
+        countNotSure()
         let ruleMap = Dictionary(rules.map { ($0.address, $0.decision) }, uniquingKeysWith: { a, _ in a })
-        let assessed = profiles.map(\.assessment).sorted { $0.score > $1.score }
+        let assessed = profiles.map { $0.assessment(taxonomy: state.categories.taxonomy) }.sorted { $0.score > $1.score }
         var plan = CleanupPlan.suggested(from: assessed, rules: ruleMap, policy: state.policy,
                                          overrides: RuleStore.overrides(in: modelContext))
         GuardPreview.apply(to: &plan, policy: state.policy, account: account, in: modelContext)
         return plan
+    }
+
+    /// Not sure messages in this account's inbox. Sweep never takes them (`SweepGuard`); the note says so.
+    private func countNotSure() {
+        let accountID = account.id
+        let raw = Importance.unsure.rawValue
+        notSureMessages = (try? modelContext.fetchCount(FetchDescriptor<MessageHeader>(predicate: #Predicate {
+            $0.accountID == accountID && $0.importanceRaw == raw && $0.isInInbox == true && $0.isSweptLocally == false
+        }))) ?? 0
     }
 
     var body: some View {
@@ -47,6 +58,7 @@ struct SweepView: View {
         .onChange(of: profiles.map(\.updatedAt)) { plan = buildPlan() }
         .onChange(of: rules.count) { plan = buildPlan() }
         .onChange(of: state.policy) { plan = buildPlan() }
+        .onChange(of: state.categories.taxonomy) { plan = buildPlan() }
         .sheet(item: $drillDown) { profile in
             SenderMessagesSheet(profile: profile, account: account, state: state)
         }
@@ -106,14 +118,19 @@ struct SweepView: View {
     private func list(_ plan: CleanupPlan) -> some View {
         List {
             ForEach(plan.byFolder, id: \.folder) { group in
+                let title = SweepGroupHeader.make(folder: group.folder, representative: group.category, taxonomy: state.categories.taxonomy)
                 Section {
                     ForEach(group.items) { item in
                         itemRow(item)
                     }
                 } header: {
                     HStack(spacing: 8) {
-                        Image(systemName: group.category.icon).accessibilityHidden(true)
-                        Text(group.category.label)
+                        Image(systemName: title.systemImage).accessibilityHidden(true)
+                        Text(title.title).fontWeight(.semibold)
+                        if title.isUserCategory {
+                            Text("yours").font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(.quaternary, in: Capsule())
+                        }
                         Text("→ \(group.folder)").foregroundStyle(.secondary)
                         Spacer()
                         Text("\(group.items.count) senders · \(group.items.reduce(0) { $0 + $1.messageCount }.formatted()) messages")
@@ -124,7 +141,27 @@ struct SweepView: View {
                     .accessibilityAddTraits(.isHeader)
                 }
             }
+            if notSureMessages > 0 {
+                Section { notSureNote }
+            }
         }
+    }
+
+    /// Dashed and grey, like the Not sure section of the Brief.
+    private var notSureNote: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "questionmark.circle").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text("\(notSureMessages.formatted()) message\(notSureMessages == 1 ? " is" : "s are") Not sure. They are not in this plan and stay in your inbox until you decide.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Review in Brief") { state.pendingCommand = .showBrief }
+                .controlSize(.small)
+        }
+        .padding(10)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sweepNotSureNote")
     }
 
     private func itemRow(_ item: CleanupPlan.Item) -> some View {

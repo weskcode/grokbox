@@ -175,7 +175,7 @@ struct RootView: View {
     private func detail(state: AppState) -> some View {
         Group {
             if section == .settings {
-                SettingsView(state: state, accounts: accounts)
+                SettingsView(state: state, accounts: accounts, sortAccounts: selectedAccount.map { [$0] } ?? accounts)
             } else if isAllAccounts && !accounts.isEmpty {
                 switch section {
                 case .brief: BriefView(accounts: accounts, state: state)
@@ -284,6 +284,7 @@ struct RootView: View {
     private func perform(_ command: AppCommand) {
         switch command {
         case .settings: section = .settings
+        case .showBrief: section = .brief
         case .addAccount: isAddingAccount = true
         case .stop:
             state.stop()

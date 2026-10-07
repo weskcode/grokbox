@@ -16,7 +16,7 @@ struct SendersView: View {
     @State private var messageLimit = 5_000
     @State private var sortOrder = [KeyPathComparator(\SenderAssessment.score, order: .reverse)]
     @State private var drillDown: SenderProfile?
-    @State private var categoryFilter: SenderCategory?
+    @State private var categoryFilter: SenderFilter?
     @State private var unsubscribeOutcome: (sender: String, outcome: UnsubscribeService.Outcome)?
     @State private var showingOutcome = false
     @State private var showingUnsubscribeChecklist = false
@@ -35,7 +35,9 @@ struct SendersView: View {
     }
 
     /// Precomputed by the engine at index time; a few hundred rows, not 40,000 messages.
-    private var assessments: [SenderAssessment] { profiles.map(\.assessment) }
+    private var assessments: [SenderAssessment] { profiles.map { $0.assessment(taxonomy: taxonomy) } }
+
+    private var taxonomy: CategoryTaxonomy { state.categories.taxonomy }
 
     private var profileByAddress: [String: SenderProfile] {
         Dictionary(profiles.map { ($0.address, $0) }, uniquingKeysWith: { a, _ in a })
@@ -44,7 +46,8 @@ struct SendersView: View {
     private var visible: [SenderAssessment] {
         assessments.filter { assessment in
             if let verdictFilter, assessment.verdict != verdictFilter { return false }
-            if let categoryFilter, assessment.cluster.category != categoryFilter { return false }
+            if let categoryFilter, let profile = profileByAddress[assessment.cluster.address],
+               !categoryFilter.matches(profile, taxonomy: taxonomy) { return false }
             guard !searchText.isEmpty else { return true }
             return assessment.cluster.address.localizedCaseInsensitiveContains(searchText)
                 || assessment.cluster.displayName.localizedCaseInsensitiveContains(searchText)
@@ -168,35 +171,64 @@ struct SendersView: View {
         }
     }
 
-    /// What kinds of mail fill this mailbox — and the folder each kind goes to.
+    /// What kinds of mail fill this mailbox, and where each kind goes. Not sure comes first,
+    /// then the user's own categories, then the built-in kinds.
     private var categoryStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(SenderCategory.allCases, id: \.self) { category in
-                    let matching = profiles.filter { $0.category == category }
-                    if !matching.isEmpty {
-                        let messages = matching.reduce(0) { $0 + $1.messageCount }
-                        Button {
-                            categoryFilter = (categoryFilter == category) ? nil : category
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: category.icon).font(.caption)
-                                Text(category.label).font(.caption.weight(.medium))
-                                Text("\(matching.count) · \(messages.formatted())").font(.caption).foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(categoryFilter == category ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.08), in: Capsule())
+                ForEach(SenderFilter.chips(for: profiles, taxonomy: taxonomy), id: \.filter) { chip in
+                    let name = chipName(chip.filter)
+                    let isOn = categoryFilter == chip.filter
+                    Button {
+                        categoryFilter = isOn ? nil : chip.filter
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: chipIcon(chip.filter)).font(.caption).accessibilityHidden(true)
+                            Text(name).font(.caption.weight(.medium))
+                            Text("\(chip.senders) · \(chip.messages.formatted())").font(.caption).foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                        .help("\(matching.count) senders, \(messages) messages → \(category.folderName)")
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(category.label), \(matching.count) senders, \(messages.formatted()) messages")
-                        .accessibilityValue(categoryFilter == category ? "Filter on" : "Filter off")
-                        .accessibilityAddTraits(categoryFilter == category ? [.isButton, .isSelected] : .isButton)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(isOn ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.08), in: Capsule())
+                        .overlay {
+                            if chip.filter == .notSureWhichCategory {
+                                Capsule().strokeBorder(Color.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            }
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .help(chipHelp(chip.filter, senders: chip.senders, messages: chip.messages))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(name), \(chip.senders) senders, \(chip.messages.formatted()) messages")
+                    .accessibilityValue(isOn ? "Filter on" : "Filter off")
+                    .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityIdentifier("senderChip-\(name)")
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private func chipName(_ filter: SenderFilter) -> String {
+        switch filter {
+        case .notSureWhichCategory: "Not sure"
+        case .userCategory(let key): taxonomy.category(for: key)?.label ?? key
+        case .builtIn(let category): category.label
+        }
+    }
+
+    private func chipIcon(_ filter: SenderFilter) -> String {
+        switch filter {
+        case .notSureWhichCategory: "questionmark.circle"
+        case .userCategory: "folder"
+        case .builtIn(let category): category.icon
+        }
+    }
+
+    private func chipHelp(_ filter: SenderFilter, senders: Int, messages: Int) -> String {
+        switch filter {
+        case .notSureWhichCategory: "\(senders) senders the model could not place in one of your categories"
+        case .userCategory(let key): "\(senders) senders, \(messages) messages → Grokbox/\(taxonomy.category(for: key)?.label ?? key)"
+        case .builtIn(let category): "\(senders) senders, \(messages) messages → \(category.folderName)"
         }
     }
 
@@ -246,6 +278,11 @@ struct SendersView: View {
                 .help(profile?.categoryEvidence ?? "")
             }
             .width(120)
+
+            TableColumn("Filed as", value: \.cluster.filedAsSortKey) { a in
+                filedAs(profileByAddress[a.cluster.address])
+            }
+            .width(min: 110, ideal: 150)
 
             TableColumn("What to do", value: \.cluster.address) { a in
                 if let profile = profileByAddress[a.cluster.address] {
@@ -334,6 +371,32 @@ struct SendersView: View {
         .accessibilityIdentifier("sendersTable")
     }
 
+    /// "Filed as Finance (82%)", "Not sure which category", or nothing when no category applies.
+    @ViewBuilder
+    private func filedAs(_ profile: SenderProfile?) -> some View {
+        if let profile, let own = taxonomy.category(for: profile.userCategoryKey) {
+            let percent = profile.userCategoryPercent.map { " (\($0)%)" } ?? ""
+            HStack(spacing: 4) {
+                Image(systemName: "folder").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                Text("\(own.label)\(percent)").font(.caption).lineLimit(1)
+            }
+            .help(UserCategoryEvidence.reason(in: profile.userCategoryEvidence).map { "\($0). Filed as \(own.label)." } ?? "Filed as \(own.label).")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Filed as \(own.label)\(percent)")
+        } else if let profile, profile.isUnsureWhichCategory(taxonomy: taxonomy) {
+            HStack(spacing: 4) {
+                Image(systemName: "questionmark.circle").font(.caption).accessibilityHidden(true)
+                Text("Not sure which category").font(.caption).lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+            .help("Grokbox isn't sure which category fits.")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Not sure which category")
+        } else {
+            Text("—").font(.caption).foregroundStyle(.tertiary).accessibilityLabel("Not filed in one of your categories")
+        }
+    }
+
     private func color(for recommendation: Recommendation) -> Color {
         switch recommendation {
         case .unsubscribeAndSweep: .red
@@ -352,4 +415,9 @@ struct SendersView: View {
         case .failed(let message): "Could not unsubscribe from \(sender): \(message)"
         }
     }
+}
+
+private extension SenderCluster {
+    /// Sorts the "Filed as" column by the user's category name; unsorted senders last-ish (empty sorts first ascending).
+    var filedAsSortKey: String { userCategory?.label ?? "" }
 }

@@ -12,6 +12,8 @@ import GrokboxCore
 ///     Grokbox --demo-sweep        apply the suggested sweep on DEMO accounts only (never real ones)
 ///     Grokbox --demo-undo         undo the newest archive action on each DEMO account
 ///     Grokbox --catch-up          read older mail (last year) from people and record-keepers
+///     Grokbox --stub-model-offline  like --stub-model, but the reader says it is unavailable
+///     Grokbox --stub-model-offline  like --stub-model, but the reader reports itself unavailable
 ///     Grokbox --selftest          prove the sandbox can do the things a real account needs
 struct LaunchOptions {
     var addDemo = false
@@ -23,6 +25,8 @@ struct LaunchOptions {
     var selftest = false
     /// Read with the rules-only demo reader instead of a model (screenshots, UI tests).
     var stubModel = false
+    /// With `--stub-model`: the reader reports itself unavailable (shows the model-did-not-answer states).
+    var stubModelOffline = false
     /// Opens the setup flow for the first account (for checking it renders).
     var onboard = false
     /// Read-only passes, for testing against a real mailbox without any risk
@@ -48,7 +52,8 @@ struct LaunchOptions {
         options.demoUndo = args.contains("--demo-undo")
         options.catchUp = args.contains("--catch-up")
         options.selftest = args.contains("--selftest")
-        options.stubModel = args.contains("--stub-model")
+        options.stubModelOffline = args.contains("--stub-model-offline")
+        options.stubModel = args.contains("--stub-model") || options.stubModelOffline
         options.onboard = args.contains("--onboard")
         if let i = args.firstIndex(of: "--index"), i + 1 < args.count { options.indexLimit = Int(args[i + 1]) }
         if let i = args.firstIndex(of: "--read"), i + 1 < args.count { options.readLimit = Int(args[i + 1]) }

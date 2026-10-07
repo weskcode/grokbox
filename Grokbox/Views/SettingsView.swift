@@ -6,6 +6,8 @@ import GrokboxCore
 struct SettingsView: View {
     let state: AppState
     let accounts: [MailAccount]
+    /// What "Sort my senders again" runs over: the selected account, or every account.
+    var sortAccounts: [MailAccount] = []
 
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \SenderRule.createdAt, order: .reverse) private var rules: [SenderRule]
@@ -106,6 +108,8 @@ struct SettingsView: View {
             }
 
             CleanupPolicyEditor(policy: Bindable(state).policy)
+
+            CategoriesSections(state: state, sortAccounts: sortAccounts.isEmpty ? accounts : sortAccounts)
 
             Section("Budgets") {
                 Stepper("Read up to \(readLimit) messages per pass", value: $readLimit, in: 10...500, step: 10)

@@ -27,6 +27,10 @@ final class AppState {
         }
     }
 
+    /// The user's own sender categories and the three sensitivity words, shared by
+    /// Settings, the Brief and Senders so an edit shows everywhere at once.
+    let categories = CategoryEditor()
+
     /// Whether the opt-in Jev cloud fallback is on. Off by default; see
     /// ADR-0023. The API key itself is in `JevKeyStore`, not here.
     var jevSettings: JevSettings = .current {
@@ -121,9 +125,24 @@ final class AppState {
             // summary is rebuilt here or it would go stale between them.
             self.refreshDigest(self.allAccounts)
         }
+        categories.onChange = { [weak self] in self?.refreshRecommendationsAfterCategoryChange() }
         #if os(macOS)
         observeLockTriggers()
         #endif
+    }
+
+    /// A category was added, edited or deleted, or a sensitivity word changed:
+    /// the saved recommendations were computed under the old ones. Rebuilt one
+    /// account at a time so the window stays responsive.
+    private func refreshRecommendationsAfterCategoryChange() {
+        let accounts = allAccounts
+        Task { @MainActor in
+            for account in accounts {
+                do { try SenderProfileBuilder.rebuild(for: account, in: context) }
+                catch { Log.note("recommendation refresh failed for \(account.displayName): \(error.localizedDescription)") }
+                await Task.yield()
+            }
+        }
     }
 
     #if os(macOS)
@@ -314,8 +333,8 @@ final class AppState {
         let available = zip(candidates, statuses).filter { $0.1.1.isAvailable }.map(\.0)
         model = available.first { $0.name == preferred } ?? available.first
         if LaunchOptions.current.stubModel {
-            model = DemoReaderModel()
-            Log.note("using the rules-only demo reader (--stub-model)")
+            model = DemoReaderModel(isOffline: LaunchOptions.current.stubModelOffline)
+            Log.note("using the rules-only demo reader (--stub-model\(LaunchOptions.current.stubModelOffline ? "-offline" : ""))")
         }
     }
 
@@ -477,6 +496,7 @@ final class AppState {
         try? JevKeyStore.delete()
         jevSettings = .disabled
         MailboxSnapshotDefaults.reset()
+        categories.erase()
     }
 }
 
@@ -499,5 +519,5 @@ enum NotificationService {
 
 /// Everything the Mailbox menu can ask for.
 enum AppCommand: Equatable {
-    case readNewMail, tidyUp, index, summarize, stop, settings, addAccount
+    case readNewMail, tidyUp, index, summarize, stop, settings, addAccount, showBrief
 }

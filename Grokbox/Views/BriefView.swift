@@ -20,8 +20,17 @@ struct BriefView: View {
     @State private var showWorthKnowing = false
     @State private var tick = Date()
     @State private var searchText = ""
+    @State private var toast: Toast?
 
     private static let nowLimit = 3
+
+    /// A line at the bottom of the Brief: what a Not sure answer did, with Undo; or why it did not save.
+    private struct Toast: Identifiable {
+        let id = UUID()
+        let text: String
+        var receipt: NotSureDecision.Receipt?
+        var isError = false
+    }
 
     init(accounts: [MailAccount], state: AppState) {
         self.accounts = accounts
@@ -82,6 +91,8 @@ struct BriefView: View {
         return needsYou.dropFirst(Self.nowLimit).filter { !quickIDs.contains($0.id) }
     }
     private var worthKnowing: [Ranked] { ranked.filter { $0.message.importance == .worthKnowing } }
+    /// Messages the model could not judge. They have their own section and take no Now slot.
+    private var notSure: [Ranked] { ranked.notSure }
     private var snoozedCount: Int { classified.filter { $0.isSnoozed }.count }
 
     private var hasIndexedMail: Bool { accounts.contains { $0.lastSyncedAt != nil } }
@@ -121,12 +132,17 @@ struct BriefView: View {
                     if !thenItems.isEmpty {
                         section("Then", subtitle: nil, items: thenItems, empty: "", accent: .orange.opacity(0.6))
                     }
+                    if !notSure.isEmpty { notSureSection }
                     worthKnowingSection
                 }
             }
             .padding(24)
             .frame(maxWidth: 860, alignment: .leading)
         }
+        .safeAreaInset(edge: .bottom) {
+            if let toast { toastBar(toast) }
+        }
+        .animation(.default, value: toast?.id)
         .navigationTitle(isMulti ? "All Accounts" : accounts.first?.displayName ?? "Brief")
         .searchable(text: $searchText, prompt: "Search subject or sender")
         .task(id: accounts.map(\.id)) { refreshCounts() }
@@ -205,6 +221,8 @@ struct BriefView: View {
     private var stats: some View {
         HStack(spacing: 16) {
             stat("\(needsYou.count)", "need you")
+            // Counted here from the ranked rows; the saved summary is unchanged and does not count them.
+            if !notSure.isEmpty { stat("\(notSure.count)", "not sure", dashed: true) }
             stat("\(worthKnowing.count)", "worth knowing")
             stat("\(sweptToday)", "swept today")
             if heldToday > 0 { stat("\(heldToday)", "held back for you") }
@@ -213,13 +231,19 @@ struct BriefView: View {
         }
     }
 
-    private func stat(_ value: String, _ label: String) -> some View {
+    private func stat(_ value: String, _ label: String, dashed: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.title2.monospacedDigit().weight(.semibold))
             Text(label).font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if dashed {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func section(_ title: String, subtitle: String?, items: [Ranked], empty: String, accent: Color) -> some View {
@@ -235,6 +259,19 @@ struct BriefView: View {
                 ForEach(items) { item in row(item, accent: accent) }
             }
         }
+    }
+
+    /// Not sure: its own section under Now and Then, above Worth knowing. Grey and dashed, never orange.
+    private var notSureSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Not sure").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text("\(notSure.count)").font(.callout).foregroundStyle(.secondary)
+                Text("Grokbox couldn't decide. Nothing here is swept or filed.").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(notSure) { item in row(item, accent: .secondary, isNotSure: true) }
+        }
+        .accessibilityIdentifier("notSureSection")
     }
 
     private var worthKnowingSection: some View {
@@ -261,14 +298,22 @@ struct BriefView: View {
         }
     }
 
-    private func row(_ item: Ranked, accent: Color) -> some View {
+    private func row(_ item: Ranked, accent: Color, isNotSure: Bool = false) -> some View {
         let message = item.message
         return HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 3).padding(.vertical, 2)
-                .accessibilityHidden(true)
+            Group {
+                if isNotSure {
+                    Rectangle().strokeBorder(accent.opacity(0.7), style: StrokeStyle(lineWidth: 3, dash: [3, 3])).frame(width: 3)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 3)
+                }
+            }
+            .padding(.vertical, 2)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(message.senderName.isEmpty ? message.senderAddress : message.senderName).font(.headline)
+                    if isNotSure { notSureChip }
                     if let due = item.result.dueLabel {
                         chip(due, color: item.result.isOverdue ? .red : .orange)
                     }
@@ -285,47 +330,129 @@ struct BriefView: View {
                 if let summary = message.summary {
                     Text(summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if !item.result.reasons.isEmpty {
+                if isNotSure {
+                    Text("Why here: " + NotSureReason.line(for: item)).font(.caption2).foregroundStyle(.secondary)
+                } else if !item.result.reasons.isEmpty {
                     Text("Why here: " + item.result.reasons.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
+                if isNotSure { notSureButtons(item) }
                 if let account = account(for: message), let url = account.webLink(for: message) {
                     Button("Open") { openURL(url) }.controlSize(.small)
                         .accessibilityLabel("Open \(message.subject) in browser")
                 }
-                Button("Done") {
-                    guard let account = account(for: message) else { return }
-                    let thread = item.thread
-                    Task { await state.executor.sweep(thread, in: account) }
+                if !isNotSure {
+                    Button("Done") {
+                        guard let account = account(for: message) else { return }
+                        let thread = item.thread
+                        Task { await state.executor.sweep(thread, in: account) }
+                    }
+                    .controlSize(.small)
+                    .disabled(state.isBusy)
+                    .accessibilityLabel("Archive \(item.others.isEmpty ? "message" : "thread") from \(message.senderName.isEmpty ? message.senderAddress : message.senderName): \(message.subject)")
+                    .help((item.others.isEmpty ? "Archive this message. " : "Archive all \(item.thread.count) messages in this thread. ")
+                          + (account(for: message).map { [.gmail, .demo].contains($0.kind) } ?? true
+                             ? "Undo from Activity." : "Activity shows whether this server lets it be undone."))
+                    Menu("Later") {
+                        Button("This evening") { snooze(item.thread, hours: 6) }
+                        Button("Tomorrow") { snooze(item.thread, days: 1) }
+                        Button("In 3 days") { snooze(item.thread, days: 3) }
+                        Button("Next week") { snooze(item.thread, days: 7) }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .accessibilityLabel("Later: snooze \(message.subject)")
+                    .help("Hide until then. Deferring on purpose is not the same as forgetting.")
                 }
-                .controlSize(.small)
-                .disabled(state.isBusy)
-                .accessibilityLabel("Archive \(item.others.isEmpty ? "message" : "thread") from \(message.senderName.isEmpty ? message.senderAddress : message.senderName): \(message.subject)")
-                .help((item.others.isEmpty ? "Archive this message. " : "Archive all \(item.thread.count) messages in this thread. ")
-                      + (account(for: message).map { [.gmail, .demo].contains($0.kind) } ?? true
-                         ? "Undo from Activity." : "Activity shows whether this server lets it be undone."))
-                Menu("Later") {
-                    Button("This evening") { snooze(item.thread, hours: 6) }
-                    Button("Tomorrow") { snooze(item.thread, days: 1) }
-                    Button("In 3 days") { snooze(item.thread, days: 3) }
-                    Button("Next week") { snooze(item.thread, days: 7) }
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("Later: snooze \(message.subject)")
-                .help("Hide until then. Deferring on purpose is not the same as forgetting.")
             }
         }
         .padding(12)
         .background(.background, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(item.result.isOverdue ? Color.red.opacity(0.5) : Color.secondary.opacity(0.2)))
+        .overlay {
+            if isNotSure {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            } else {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(item.result.isOverdue ? Color.red.opacity(0.5) : Color.secondary.opacity(0.2))
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilitySummary(item))
     }
 
     private func accessibilitySummary(_ item: Ranked) -> String { BriefRanking.spokenSummary(item) }
+
+    private var notSureChip: some View {
+        Label("Not sure", systemImage: "questionmark.circle").font(.caption2.weight(.medium))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+            .foregroundStyle(.secondary)
+    }
+
+    private func notSureButtons(_ item: Ranked) -> some View {
+        let who = item.message.senderName.isEmpty ? item.message.senderAddress : item.message.senderName
+        return VStack(alignment: .trailing, spacing: 6) {
+            Button { decide(.needsMe, item) } label: { Label("Needs me", systemImage: "checkmark") }
+                .controlSize(.small)
+                .help("Move this to Now.")
+                .accessibilityLabel("Needs me: \(item.message.subject) from \(who)")
+                .accessibilityIdentifier("needsMe")
+            Button { decide(.notForMe, item) } label: { Label("Not for me", systemImage: "xmark") }
+                .controlSize(.small)
+                .help("Move this to Worth knowing. It stays in your inbox and in the Brief.")
+                .accessibilityLabel("Not for me: \(item.message.subject) from \(who)")
+                .accessibilityIdentifier("notForMe")
+        }
+    }
+
+    private func decide(_ choice: NotSureChoice, _ item: Ranked) {
+        let who = item.message.senderName.isEmpty ? item.message.senderAddress : item.message.senderName
+        do {
+            guard let receipt = try NotSureDecision.apply(choice, to: item.thread, in: modelContext) else { return }
+            tick = Date()
+            let text: String
+            switch choice {
+            case .needsMe:
+                let inNow = needsYou.prefix(Self.nowLimit).contains { shown in shown.thread.contains { m in item.thread.contains { $0 === m } } }
+                text = "\(who) moved to \(inNow ? "Now" : "Then")."
+            case .notForMe:
+                text = "\(who) moved to Worth knowing."
+            }
+            toast = Toast(text: text, receipt: receipt)
+            AccessibilityNotification.Announcement(text).post()
+        } catch {
+            toast = Toast(text: "Couldn't save that. Nothing was changed.", isError: true)
+            AccessibilityNotification.Announcement("Couldn't save that. Nothing was changed.").post()
+        }
+    }
+
+    private func toastBar(_ toast: Toast) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle")
+                .foregroundStyle(toast.isError ? .orange : .secondary).accessibilityHidden(true)
+            Text(toast.text).accessibilityIdentifier("briefToast")
+            if let receipt = toast.receipt {
+                Button("Undo") {
+                    do { try receipt.undo(in: modelContext); tick = Date(); self.toast = nil }
+                    catch { self.toast = Toast(text: "Couldn't undo that. Nothing was changed.", isError: true) }
+                }
+                .accessibilityLabel("Undo: \(toast.text)")
+                .accessibilityIdentifier("briefUndo")
+            }
+            Button { self.toast = nil } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless).accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.25)))
+        .padding(.bottom, 12)
+        .task(id: toast.id) {
+            // Long enough to read and to reach Undo; it never disappears while a pointer is on it.
+            try? await Task.sleep(for: .seconds(12))
+            if self.toast?.id == toast.id { self.toast = nil }
+        }
+    }
 
     private func chip(_ text: String, color: Color) -> some View {
         Text(text).font(.caption2.weight(.medium))
