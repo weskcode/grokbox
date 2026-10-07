@@ -82,6 +82,28 @@ public enum NotSureDecision {
     }
 }
 
+extension NotSureDecision {
+    /// The line the Brief shows after an answer, next to Undo. `movedToNow` is whether the message
+    /// landed in one of the three Now slots rather than Then; it only matters for `.needsMe`.
+    public static func confirmation(_ choice: NotSureChoice, who: String, movedToNow: Bool) -> String {
+        switch choice {
+        case .needsMe: "\(who) moved to \(movedToNow ? "Now" : "Then")."
+        case .notForMe: "\(who) moved to Worth knowing."
+        }
+    }
+
+    public static let saveFailure = "Couldn't save that. Nothing was changed."
+    public static let undoFailure = "Couldn't undo that. Nothing was changed."
+
+    /// Not sure messages still in this account's inbox: what Sweep holds back and says so.
+    public static func inboxCount(accountID: UUID, in context: ModelContext) -> Int {
+        let raw = Importance.unsure.rawValue
+        return (try? context.fetchCount(FetchDescriptor<MessageHeader>(predicate: #Predicate {
+            $0.accountID == accountID && $0.importanceRaw == raw && $0.isInInbox == true && $0.isSweptLocally == false
+        }))) ?? 0
+    }
+}
+
 /// The honest reason line of a Not sure row.
 public enum NotSureReason {
     /// Always first. Lower case because the Brief shows it after "Why here:".
