@@ -12,7 +12,6 @@ import GrokboxCore
 ///     Grokbox --demo-sweep        apply the suggested sweep on DEMO accounts only (never real ones)
 ///     Grokbox --demo-undo         undo the newest archive action on each DEMO account
 ///     Grokbox --catch-up          read older mail (last year) from people and record-keepers
-///     Grokbox --stub-model-offline  like --stub-model, but the reader says it is unavailable
 ///     Grokbox --stub-model-offline  like --stub-model, but the reader reports itself unavailable
 ///     Grokbox --selftest          prove the sandbox can do the things a real account needs
 struct LaunchOptions {
