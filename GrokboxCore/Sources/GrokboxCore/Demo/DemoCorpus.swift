@@ -233,6 +233,19 @@ enum DemoCorpus {
                subjects: ["Opportunity: Staff Engineer, remote", "Following up", "Quick question"],
                bodies: ["I came across your profile and think you'd be a great fit for a Staff role at my client. Would you be open to a 15-minute call this week?"],
                personas: [.work]),
+
+        // Mail the reader cannot judge at a glance. Last in the cast on purpose: the generator draws
+        // from one random stream in cast order, so new senders must not move anyone before them.
+        Sender(kind: .human, name: "Lincoln Elementary", address: "office@lincoln.example", contacted: true, perMonth: 1.5, readRate: 0, unsubscribe: nil, oneClick: false,
+               subjects: ["Picture day form", "Field trip permission"],
+               bodies: ["A form is attached. It may need your signature, or it may only be for your records.",
+                        "The class visits the science museum next month. A permission slip is attached. It may need your signature."],
+               personas: [.personal, .neglected]),
+        Sender(kind: .human, name: "Noor Haddad", address: "noor@haddad.example", contacted: true, perMonth: 1.5, readRate: 0, unsubscribe: nil, oneClick: false,
+               subjects: ["Re: Thursday", "Dinner plans"],
+               bodies: ["Thursday could work for me, but I might have a late meeting. Does that work for you? No rush.",
+                        "I was thinking Italian for dinner. Let me know whenever you get a chance."],
+               personas: [.personal, .neglected]),
     ]
 }
 

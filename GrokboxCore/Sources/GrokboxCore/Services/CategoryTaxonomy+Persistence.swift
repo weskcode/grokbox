@@ -22,3 +22,10 @@ extension CategoryTaxonomy {
         defaults.set(try JSONEncoder().encode(taxonomy), forKey: defaultsKey)
     }
 }
+
+extension CategoryTaxonomy {
+    /// Forgets the taxonomy, for "Erase everything Grokbox knows".
+    public static func erase(from defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: defaultsKey)
+    }
+}

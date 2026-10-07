@@ -1,0 +1,122 @@
+import Foundation
+import SwiftData
+
+/// Where "Sort my senders again" stands.
+public enum ResortState: Equatable, Sendable {
+    case idle
+    case running(done: Int, total: Int)
+    /// Nothing was changed. `message` is the sentence under the banner's title.
+    case failed(message: String)
+    case finished(summary: String)
+
+    public var isRunning: Bool {
+        if case .running = self { true } else { false }
+    }
+}
+
+extension CategoryEditor {
+    public static let resortFailureTitle = "Couldn't sort senders again"
+
+    /// The banner's sentence. It is only shown when nothing was changed.
+    public static var resortFailureMessage: String {
+        "The model on this \(deviceNoun) didn't answer. Nothing was changed."
+    }
+
+    static let resortChunk = 10
+
+    /// Forgets every sender's category and asks the local model again, ten senders at a time
+    /// so progress can show. Runs `resetUserCategories` then `classifyIntoUserCategories`.
+    ///
+    /// If the model is unavailable, or answers for no sender at all, the earlier
+    /// answers are put back and the state is `.failed`: a model that cannot answer must
+    /// not leave every sender unsorted. Moves no mail.
+    public func sortAgain(accounts: [MailAccount], model: (any TextModel)?, engine: SyncEngine, in context: ModelContext) async {
+        guard !resortState.isRunning else { return }
+        let taxonomy = self.taxonomy
+        guard !taxonomy.isEmpty, !accounts.isEmpty else { resortState = .idle; return }
+        resortState = .running(done: 0, total: 0)
+
+        guard let model, await ModelRegistry.probe(model).isAvailable else {
+            resortState = .failed(message: Self.resortFailureMessage)
+            return
+        }
+
+        // What each sender said before, so a model that cannot answer changes nothing.
+        struct Answer { let key: String?; let evidence: String? }
+        var before: [String: Answer] = [:]
+        for account in accounts {
+            for profile in SenderProfileBuilder.profiles(for: account, in: context) {
+                before[profile.key] = Answer(key: profile.userCategoryKey, evidence: profile.userCategoryEvidence)
+            }
+        }
+
+        for account in accounts { SenderProfileBuilder.resetUserCategories(for: account, in: context, taxonomy: taxonomy) }
+        let total = accounts.reduce(0) { $0 + Self.pending(in: $1, taxonomy: taxonomy, context: context) }
+        resortState = .running(done: 0, total: total)
+
+        var processed = 0
+        var stalled = false
+        outer: for account in accounts {
+            while !Task.isCancelled {
+                let waiting = Self.pending(in: account, taxonomy: taxonomy, context: context)
+                if waiting == 0 { break }
+                _ = await engine.classifyIntoUserCategories(account: account, model: model, taxonomy: taxonomy, limit: Self.resortChunk)
+                let left = Self.pending(in: account, taxonomy: taxonomy, context: context)
+                processed += waiting - left
+                resortState = .running(done: min(processed, total), total: total)
+                // No sender moved on: the model stopped answering. Do not loop forever.
+                if left >= waiting { stalled = true; break outer }
+            }
+            if Task.isCancelled { break }
+        }
+
+        if processed == 0, total > 0 {
+            for account in accounts {
+                for profile in SenderProfileBuilder.profiles(for: account, in: context) {
+                    guard let was = before[profile.key] else { continue }
+                    if was.key != nil || was.evidence != nil {
+                        let category = taxonomy.category(for: was.key)
+                        SenderProfileBuilder.setUserCategory(category, evidence: was.evidence ?? "", on: profile, taxonomy: taxonomy)
+                        // A stale key has no category to pass; keep it as it was.
+                        profile.userCategoryKey = was.key
+                        profile.userCategoryEvidence = was.evidence
+                    }
+                }
+            }
+            try? context.save()
+            resortState = .failed(message: Self.resortFailureMessage)
+            return
+        }
+
+        try? context.save()
+        resortState = .finished(summary: Self.summary(accounts: accounts, taxonomy: taxonomy, context: context,
+                                                      stopped: Task.isCancelled, stalled: stalled))
+    }
+
+    public func dismissResort() { resortState = .idle }
+
+    /// The senders `classifyIntoUserCategories` would still ask about.
+    static func pending(in account: MailAccount, taxonomy: CategoryTaxonomy, context: ModelContext) -> Int {
+        SenderProfileBuilder.profiles(for: account, in: context).filter {
+            ($0.userCategoryKey == nil && $0.userCategoryEvidence == nil)
+                || ($0.userCategoryKey != nil && taxonomy.category(for: $0.userCategoryKey) == nil)
+        }.count
+    }
+
+    private static func summary(accounts: [MailAccount], taxonomy: CategoryTaxonomy, context: ModelContext, stopped: Bool, stalled: Bool) -> String {
+        var filed = 0, unsure = 0, waiting = 0
+        for account in accounts {
+            for profile in SenderProfileBuilder.profiles(for: account, in: context) {
+                if taxonomy.category(for: profile.userCategoryKey) != nil { filed += 1 }
+                else if profile.isUnsureWhichCategory(taxonomy: taxonomy) { unsure += 1 }
+                else { waiting += 1 }
+            }
+        }
+        var text = "Sorted \(filed) sender\(filed == 1 ? "" : "s") into your categories. \(unsure) \(unsure == 1 ? "is" : "are") not sure which category."
+        if waiting > 0 {
+            text += stopped ? " Stopped early; \(waiting) will be sorted the next time Grokbox reads."
+                : stalled ? " The model stopped answering; \(waiting) will be sorted the next time Grokbox reads." : ""
+        }
+        return text
+    }
+}

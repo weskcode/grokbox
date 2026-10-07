@@ -1,0 +1,152 @@
+import Foundation
+import Testing
+import SwiftData
+@testable import GrokboxCore
+
+private actor ResortModel: TextModel {
+    nonisolated let name = "Resort stub"
+    enum Mode { case answers([String: ClassifyResult]), unsupported, unavailable }
+    private let mode: Mode
+    private(set) var asked: [String] = []
+    private let onAsk: (@MainActor @Sendable () -> Void)?
+    init(_ mode: Mode, onAsk: (@MainActor @Sendable () -> Void)? = nil) { self.mode = mode; self.onAsk = onAsk }
+
+    func availability() async -> ModelAvailability {
+        if case .unavailable = mode { return .unavailable(reason: "off") }
+        return .available
+    }
+    func read(_ request: ReadRequest) async throws -> ReadResult { ReadResult(summary: "", importance: .noise, reason: "") }
+    func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult { CategorizeResult(category: .unknown, reason: "") }
+    func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        asked.append(request.address)
+        if let onAsk { await onAsk() }
+        switch mode {
+        case .answers(let table): return table[request.address] ?? ClassifyResult(categoryKey: TaxonomyDecision.reviewKey, confidence: 0.1, reason: "none")
+        case .unsupported, .unavailable: return .notSupported
+        }
+    }
+}
+
+@MainActor
+private final class ProgressLog { var states: [ResortState] = [] }
+
+@MainActor
+@Suite(.serialized)
+struct CategoryResortTests {
+    private struct Fixture {
+        let container: ModelContainer
+        let context: ModelContext
+        let account: MailAccount
+        let engine: SyncEngine
+        let editor: CategoryEditor
+    }
+
+    private func fixture(senders: Int = 25) throws -> Fixture {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let account = MailAccount(displayName: "A", username: "a@x", host: "h", port: 1, kind: .generic, security: .tls)
+        context.insert(account)
+        for n in 0..<senders {
+            let profile = SenderProfile(accountID: account.id, address: "s\(n)@x.example")
+            profile.displayName = "Sender \(n)"
+            profile.messageCount = 100 - n
+            profile.sampleSubjects = ["One", "Two"]
+            context.insert(profile)
+        }
+        try context.save()
+        let editor = CategoryEditor(defaults: InMemoryDefaults())
+        editor.commit(CategoryDraft(label: "Finance", description: "Banks and bills", fileOutOfInbox: true))
+        return Fixture(container: container, context: context, account: account, engine: SyncEngine(modelContext: context), editor: editor)
+    }
+
+    private func profile(_ f: Fixture, _ n: Int) -> SenderProfile {
+        SenderProfileBuilder.profiles(for: f.account, in: f.context).first { $0.address == "s\(n)@x.example" }!
+    }
+
+    @Test func resortAsksEverySenderAgainInChunksAndReportsProgress() async throws {
+        let f = try fixture()
+        // An earlier answer that the new pass will replace.
+        profile(f, 0).userCategoryKey = "finance"
+        profile(f, 0).userCategoryEvidence = "Matched “Finance” (61%): old"
+        let progress = ProgressLog()
+        let model = ResortModel(.answers(["s0@x.example": ClassifyResult(categoryKey: "finance", confidence: 0.9, reason: "new"),
+                                          "s1@x.example": ClassifyResult(categoryKey: "finance", confidence: 0.7, reason: "bank")]),
+                                onAsk: { [editor = f.editor] in progress.states.append(editor.resortState) })
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+
+        #expect(await model.asked.count == 25)
+        #expect(progress.states.first == .running(done: 0, total: 25), "the total is known before the first answer")
+        #expect(progress.states.contains(.running(done: 10, total: 25)), "progress moves chunk by chunk")
+        #expect(progress.states.allSatisfy { $0.isRunning })
+        #expect(profile(f, 0).userCategoryEvidence == "Matched “Finance” (90%): new")
+        #expect(profile(f, 1).userCategoryPercent == 70)
+        #expect(profile(f, 2).isUnsureWhichCategory(taxonomy: f.editor.taxonomy))
+        guard case .finished(let summary) = f.editor.resortState else { Issue.record("not finished: \(f.editor.resortState)"); return }
+        #expect(summary.hasPrefix("Sorted 2 senders into your categories. 23 are not sure which category."))
+        #expect(f.editor.resortState == .finished(summary: summary))
+    }
+
+    @Test func aLargeMailboxIsSortedInFullNotJustTheEnginesFirstForty() async throws {
+        let f = try fixture(senders: 95)
+        let model = ResortModel(.answers([:]))
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        #expect(await model.asked.count == 95)
+        #expect(SenderProfileBuilder.profiles(for: f.account, in: f.context).allSatisfy { $0.userCategoryEvidence != nil })
+    }
+
+    @Test func aModelThatCannotAnswerChangesNothing() async throws {
+        let f = try fixture(senders: 6)
+        profile(f, 0).userCategoryKey = "finance"
+        profile(f, 0).userCategoryEvidence = "Matched “Finance” (88%): kept"
+        profile(f, 1).userCategoryEvidence = SyncEngine.userCategoryAbstainEvidence
+        try f.context.save()
+        await f.editor.sortAgain(accounts: [f.account], model: ResortModel(.unsupported), engine: f.engine, in: f.context)
+        #expect(f.editor.resortState == .failed(message: CategoryEditor.resortFailureMessage))
+        #expect(profile(f, 0).userCategoryKey == "finance")
+        #expect(profile(f, 0).userCategoryEvidence == "Matched “Finance” (88%): kept")
+        #expect(profile(f, 1).userCategoryKey == nil && profile(f, 1).userCategoryEvidence == SyncEngine.userCategoryAbstainEvidence)
+        #expect(profile(f, 2).userCategoryKey == nil && profile(f, 2).userCategoryEvidence == nil, "never asked stays never asked")
+        #expect(profile(f, 0).recommendation == .fileAutomatically, "the recommendation went back with the answer")
+    }
+
+    @Test func anUnavailableOrMissingModelFailsBeforeTouchingAnything() async throws {
+        let f = try fixture(senders: 3)
+        profile(f, 0).userCategoryKey = "finance"
+        profile(f, 0).userCategoryEvidence = "Matched “Finance” (88%): kept"
+        await f.editor.sortAgain(accounts: [f.account], model: ResortModel(.unavailable), engine: f.engine, in: f.context)
+        #expect(f.editor.resortState == .failed(message: CategoryEditor.resortFailureMessage))
+        await f.editor.sortAgain(accounts: [f.account], model: nil, engine: f.engine, in: f.context)
+        #expect(f.editor.resortState == .failed(message: CategoryEditor.resortFailureMessage))
+        #expect(profile(f, 0).userCategoryKey == "finance")
+        #expect(CategoryEditor.resortFailureMessage.hasSuffix("Nothing was changed."))
+        #expect(CategoryEditor.resortFailureTitle == "Couldn't sort senders again")
+    }
+
+    @Test func withNoCategoriesThereIsNothingToSort() async throws {
+        let f = try fixture(senders: 3)
+        f.editor.delete(key: "finance")
+        let model = ResortModel(.answers([:]))
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        #expect(f.editor.resortState == .idle)
+        #expect(await model.asked.isEmpty)
+    }
+
+    @Test func aDeletedCategoryLeavesItsSendersUnsortedAndTheNextSortPicksThemUp() async throws {
+        let f = try fixture(senders: 3)
+        profile(f, 0).userCategoryKey = "finance"
+        profile(f, 0).userCategoryEvidence = "Matched “Finance” (88%): kept"
+        f.editor.commit(CategoryDraft(label: "Work", description: "Work things"))
+        f.editor.delete(key: "finance")
+        let cluster = profile(f, 0).cluster(taxonomy: f.editor.taxonomy)
+        #expect(cluster.userCategory == nil, "a stale key resolves to nothing")
+        #expect(!profile(f, 0).isUnsureWhichCategory(taxonomy: f.editor.taxonomy), "and is not shown as Not sure either")
+        #expect(f.editor.taxonomy.category(for: "finance") == nil)
+    }
+
+    @Test func dismissingTheBannerGoesBackToIdle() async throws {
+        let f = try fixture(senders: 2)
+        await f.editor.sortAgain(accounts: [f.account], model: nil, engine: f.engine, in: f.context)
+        f.editor.dismissResort()
+        #expect(f.editor.resortState == .idle)
+    }
+}

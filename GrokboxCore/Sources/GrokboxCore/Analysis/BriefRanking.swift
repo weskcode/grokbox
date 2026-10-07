@@ -45,6 +45,7 @@ public enum BriefRanking {
         if m.isQuick { parts.append("about two minutes") }
         if !item.others.isEmpty { parts.append("\(item.thread.count) messages in this thread") }
         if let summary = m.summary { parts.append(summary) }
+        if m.importance == .unsure { parts.append("Not sure. Why here: \(NotSureReason.line(for: item))") }
         return parts.joined(separator: ". ")
     }
 }
