@@ -22,6 +22,9 @@ extension CategoryEditor {
         "The model on this \(deviceNoun) didn't answer. Nothing was changed."
     }
 
+    /// Stop pressed before the model answered for anyone: the old answers are back.
+    public static let resortStoppedSummary = "Stopped. Nothing was changed."
+
     static let resortChunk = 10
 
     /// Forgets every sender's category and asks the local model again, ten senders at a time
@@ -90,7 +93,7 @@ extension CategoryEditor {
                 }
             }
             try? context.save()
-            resortState = .failed(message: Self.resortFailureMessage)
+            resortState = Task.isCancelled ? .finished(summary: Self.resortStoppedSummary) : .failed(message: Self.resortFailureMessage)
             return
         }
 

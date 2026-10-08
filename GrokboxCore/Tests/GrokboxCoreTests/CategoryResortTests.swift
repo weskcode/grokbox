@@ -32,6 +32,20 @@ private final class ProgressLog { var states: [ResortState] = [] }
 
 private struct ResortFailure: Error {}
 
+/// Presses Stop from inside the first question, then fails it as a cancelled call would.
+private actor StoppingModel: TextModel {
+    nonisolated let name = "Stopping stub"
+    private let stop: @MainActor @Sendable () -> Void
+    init(stop: @escaping @MainActor @Sendable () -> Void) { self.stop = stop }
+    func availability() async -> ModelAvailability { .available }
+    func read(_ request: ReadRequest) async throws -> ReadResult { ReadResult(summary: "", importance: .noise, reason: "") }
+    func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult { CategorizeResult(category: .unknown, reason: "") }
+    func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        await stop()
+        throw CancellationError()
+    }
+}
+
 /// Throws for the listed senders and files everyone else under Finance.
 private actor FlakyResortModel: TextModel {
     nonisolated let name = "Flaky resort stub"
@@ -158,6 +172,26 @@ struct CategoryResortTests {
         f.engine.isResortingCategories = false
         _ = await f.engine.classifyAfterRead(account: f.account, model: reader, taxonomy: f.editor.taxonomy)
         #expect(await reader.asked.count == 3, "and asks again once it is over")
+    }
+
+    @Test func stoppingBeforeAnyAnswerSaysStoppedAndPutsTheOldAnswersBack() async throws {
+        let f = try fixture(senders: 4)
+        profile(f, 0).userCategoryKey = "finance"
+        profile(f, 0).userCategoryEvidence = "Matched “Finance” (88%): kept"
+        try f.context.save()
+        final class Box { var task: Task<Void, Never>? }
+        let box = Box()
+        // Stop is pressed while the model is still thinking about the first sender.
+        let model = StoppingModel(stop: { box.task?.cancel() })
+        box.task = Task { @MainActor in
+            await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        }
+        await box.task?.value
+
+        #expect(f.editor.resortState == .finished(summary: CategoryEditor.resortStoppedSummary), "Stop is not a model failure")
+        #expect(profile(f, 0).userCategoryKey == "finance")
+        #expect(profile(f, 0).userCategoryEvidence == "Matched “Finance” (88%): kept")
+        #expect(profile(f, 1).userCategoryKey == nil && profile(f, 1).userCategoryEvidence == nil)
     }
 
     @Test func aSecondSortAgainAsksTheSendersThatFailedBefore() async throws {
