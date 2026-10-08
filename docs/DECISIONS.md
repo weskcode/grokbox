@@ -554,8 +554,9 @@ confidence, or abstains. `TaxonomyDecision.resolve` turns that answer into a
 category or into nothing: a confidence below `categoryConfidence`, an unknown
 key, the key `__review__` and no key all leave the sender unsorted. Labels
 cannot reuse a built-in name or folder (People, Receipts, Notifications,
-Newsletters, Promotions, Unsorted, Review, Not sure), so `Grokbox/<label>`
-never collides with a built-in folder.
+Newsletters, Promotions, Unsorted, Swept, Review, Not sure), so
+`Grokbox/<label>` never collides with a built-in folder. A label cannot contain
+"/" or be "." or "..".
 
 The answer is stored on `SenderProfile` as `userCategoryKey` and
 `userCategoryEvidence`. Per ADR-0021 these are additive optional properties, so

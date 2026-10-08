@@ -92,14 +92,14 @@ public struct CategoryTaxonomy: Codable, Sendable, Equatable {
     }
 
     /// Names a category may not take: the built-in labels, their folder names,
-    /// and the two the UI uses for "no answer".
+    /// the legacy `Grokbox/Swept` folder, and the two the UI uses for "no answer".
     static let reservedLabels: [String] = {
         var names: [String] = []
         for category in SenderCategory.allCases {
             names.append(category.label)
             if let folder = category.folderName.split(separator: "/").last { names.append(String(folder)) }
         }
-        return names + ["Review", "Not sure"]
+        return names + ["Swept", "Review", "Not sure"]
     }()
 
     /// Throws the first rule broken, as a sentence a person can act on.
@@ -120,7 +120,8 @@ public struct CategoryTaxonomy: Codable, Sendable, Equatable {
             guard label == label.trimmingCharacters(in: .whitespaces), (1...Limits.maxLabelLength).contains(label.count) else {
                 throw TaxonomyError.invalidLabelLength(label, max: Limits.maxLabelLength)
             }
-            guard !label.contains("/"), !label.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            guard !label.contains("/"), label != ".", label != "..",
+                  !label.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
                 throw TaxonomyError.invalidLabelCharacters(label)
             }
             let folded = label.lowercased()
@@ -178,6 +179,7 @@ public enum TaxonomyError: Error, Equatable, LocalizedError, Sendable {
         case .keyTooLong(let key, let max): "The key “\(key)” is longer than \(max) characters."
         case .duplicateKey(let key): "Two categories use the key “\(key)”."
         case .invalidLabelLength(let label, let max): "The name “\(label)” must be 1 to \(max) characters, with no spaces at either end."
+        case .invalidLabelCharacters(let label) where label == "." || label == "..": "The name “\(label)” cannot be used as a folder name."
         case .invalidLabelCharacters(let label): "The name “\(label)” cannot contain “/” or control characters, because it becomes a folder name."
         case .reservedLabel(let label): "“\(label)” is already used by a built-in category. Pick another name."
         case .duplicateLabel(let label): "Two categories are named “\(label)”, ignoring capitals."

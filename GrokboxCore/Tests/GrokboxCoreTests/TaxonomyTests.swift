@@ -41,7 +41,7 @@ struct TaxonomyValidationTests {
         rejects(taxonomy([category("a", label: "Finance"), category("b", label: "fINANCE")]), .duplicateLabel("fINANCE"))
     }
 
-    @Test(arguments: ["People", "receipts", "NOTIFICATIONS", "Newsletters", "Promotions", "Unsorted", "Review", "not sure", "Person"])
+    @Test(arguments: ["People", "receipts", "NOTIFICATIONS", "Newsletters", "Promotions", "Unsorted", "Review", "not sure", "Person", "Swept", "swept"])
     func labelsMayNotTakeABuiltInName(_ label: String) {
         rejects(taxonomy([category(label: label)]), .reservedLabel(label))
     }
@@ -54,9 +54,10 @@ struct TaxonomyValidationTests {
     }
 
     @Test func labelHasNoSlashOrControlCharacters() {
-        for bad in ["Home/Bills", "Bi\u{7}lls", "Bi\nlls", "Bi\tlls"] {
+        for bad in ["Home/Bills", "Bi\u{7}lls", "Bi\nlls", "Bi\tlls", ".", ".."] {
             rejects(taxonomy([category(label: bad)]), .invalidLabelCharacters(bad))
         }
+        #expect(TaxonomyError.invalidLabelCharacters("..").sentence == "The name “..” cannot be used as a folder name.")
     }
 
     @Test func descriptionIsRequiredAndAtMost200Characters() throws {
