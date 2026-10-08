@@ -11,7 +11,7 @@ public struct SweepGroupHeader: Equatable, Sendable {
     public var folder: String
 
     public static func make(folder: String, representative: SenderCategory, taxonomy: CategoryTaxonomy) -> SweepGroupHeader {
-        if let own = taxonomy.categories.first(where: { "Grokbox/\($0.label)" == folder }) {
+        if let own = taxonomy.categories.first(where: { CleanupPlan.folder(for: $0) == folder }) {
             return SweepGroupHeader(title: own.label, systemImage: "folder", isUserCategory: true, folder: folder)
         }
         return SweepGroupHeader(title: representative.label, systemImage: representative.icon, isUserCategory: false, folder: folder)

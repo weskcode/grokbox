@@ -180,7 +180,9 @@ public final class Maintainer {
     }
 
     private func rulesPlan(for account: MailAccount, policy: CleanupPolicy) -> CleanupPlan {
-        CleanupPlan.fromRules(SenderProfileBuilder.assessments(for: account, in: modelContext),
+        // No taxonomy: an approved rule files where it was approved, whatever
+        // the model has said about the sender since (ADR-0025).
+        CleanupPlan.fromRules(SenderProfileBuilder.assessments(for: account, in: modelContext, taxonomy: .empty),
                               rules: RuleStore.all(in: modelContext), policy: policy,
                               overrides: RuleStore.overrides(in: modelContext))
     }

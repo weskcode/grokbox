@@ -83,12 +83,44 @@ struct UserCategoryFolderTests {
         #expect(item.folder == "Grokbox/Mine")
     }
 
-    @Test func plansBuiltFromRulesFollowTheSamePrecedence() {
+    @Test func plansBuiltFromRulesKeepTheApprovedFolderWhateverTheUserCategory() {
         let assessment = SenderAssessment(cluster: cluster(userCategory: filing, category: .promotion), verdict: .bulk, score: 0, reasons: [])
         let rules = ["a@x.example": RuleDecision.sweep]
-        #expect(CleanupPlan.fromRules([assessment], rules: rules).items.first?.folder == "Grokbox/Finance")
+        #expect(CleanupPlan.fromRules([assessment], rules: rules).items.first?.folder == "Grokbox/Promotions",
+                "a model answer after approval does not move an approved rule's mail")
         let override = SenderOverride(decision: .sweep, customFolder: "Grokbox/Mine")
         #expect(CleanupPlan.fromRules([assessment], rules: rules, overrides: ["a@x.example": override]).items.first?.folder == "Grokbox/Mine")
+    }
+
+    @Test func aSuggestionFromARuleAlsoIgnoresTheUserCategory() {
+        let assessment = SenderAssessment(cluster: cluster(userCategory: filing, category: .promotion), verdict: .bulk, score: 0, reasons: [])
+        let item = CleanupPlan.suggested(from: [assessment], rules: ["a@x.example": .sweep]).items.first
+        #expect(item?.isFromRule == true)
+        #expect(item?.folder == "Grokbox/Promotions")
+        #expect(CleanupPlan.suggested(from: [assessment]).items.first?.folder == "Grokbox/Finance", "a new suggestion still offers the category folder")
+    }
+}
+
+struct KeepInInboxCategoryTests {
+    private func bulk(_ userCategory: UserCategory?) -> SenderAssessment {
+        SenderAssessment(cluster: cluster(userCategory: userCategory, category: .promotion), verdict: .bulk, score: 0, reasons: [])
+    }
+
+    @Test func aBulkSenderInAKeepInInboxCategoryIsNotSuggested() {
+        #expect(CleanupPlan.suggested(from: [bulk(tagOnly)]).items.isEmpty, "only tagged; it stays in the inbox")
+    }
+
+    @Test func aBulkSenderInAFilingCategoryOrNoneIsStillSuggested() {
+        #expect(CleanupPlan.suggested(from: [bulk(filing)]).enabledItems.map(\.folder) == ["Grokbox/Finance"])
+        #expect(CleanupPlan.suggested(from: [bulk(nil)]).enabledItems.map(\.folder) == ["Grokbox/Promotions"])
+    }
+
+    @Test func aSweepRuleTheUserApprovedStillApplies() {
+        let rules = ["a@x.example": RuleDecision.sweep]
+        let item = CleanupPlan.suggested(from: [bulk(tagOnly)], rules: rules).items.first
+        #expect(item?.isEnabled == true)
+        #expect(item?.folder == "Grokbox/Promotions", "the rule's folder, not the category's")
+        #expect(CleanupPlan.fromRules([bulk(tagOnly)], rules: rules).items.count == 1)
     }
 
     @Test func clustersWithoutAUserCategoryStillBuild() {

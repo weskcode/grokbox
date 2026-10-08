@@ -32,7 +32,9 @@ public struct CleanupPlan: Sendable {
 
         /// Where the swept mail goes — the sender's custom folder if one is
         /// set (see `RuleStore.setCustomFolder`), else the user's own category
-        /// folder, else the built-in category's folder.
+        /// folder, else the built-in category's folder. Plans pass
+        /// `approvedFolder` for a sender with a sweep rule, so only a new
+        /// suggestion takes the user's category folder.
         public var folder: String
 
         public init(cluster: SenderCluster, isEnabled: Bool = true, archive: Bool = true, markRead: Bool = true,
@@ -45,8 +47,20 @@ public struct CleanupPlan: Sendable {
             self.isFromRule = isFromRule
             self.disposition = disposition
             self.unsubscribe = unsubscribe
-            self.folder = folder ?? cluster.userCategory.map { "Grokbox/\($0.label)" } ?? cluster.category.folderName
+            self.folder = folder ?? cluster.userCategory.map(CleanupPlan.folder(for:)) ?? cluster.category.folderName
         }
+    }
+
+    /// The folder a user category files into.
+    public static func folder(for category: UserCategory) -> String { "Grokbox/\(category.label)" }
+
+    /// Where an approved sweep rule files: the rule's custom folder, else the
+    /// built-in category's. Never the user's category: a model answer that
+    /// arrives after approval must not move mail the user already approved
+    /// (ADR-0007). A user-category folder the user did approve is pinned on
+    /// the rule as its custom folder when the sweep runs (`PlanExecutor`).
+    public static func approvedFolder(for cluster: SenderCluster, override: SenderOverride?) -> String {
+        override?.customFolder ?? cluster.category.folderName
     }
 
     public var items: [Item]
@@ -77,7 +91,8 @@ public struct CleanupPlan: Sendable {
     }
 
     /// Everything the heuristics called bulk, plus anything the user has a
-    /// `sweep` rule for, minus anything they have a `keep` rule for.
+    /// `sweep` rule for, minus anything they have a `keep` rule for, and
+    /// minus bulk senders in a category the user keeps in the inbox.
     /// Largest senders first.
     public static func suggested(from assessments: [SenderAssessment], rules: [String: RuleDecision] = [:],
                                  policy: CleanupPolicy = .current,
@@ -89,15 +104,17 @@ public struct CleanupPlan: Sendable {
             // mail looks like — unless you explicitly ruled otherwise.
             .filter { !(policy.guardContacted && $0.cluster.everContacted) || rules[$0.cluster.address] == .sweep }
             .filter { $0.verdict == .bulk || rules[$0.cluster.address] == .sweep }
+            .filter { $0.cluster.userCategory?.fileOutOfInbox != false || rules[$0.cluster.address] == .sweep }
             .sorted { $0.cluster.messageCount > $1.cluster.messageCount }
             .map { assessment in
                 let override = overrides[assessment.cluster.address]
+                let isFromRule = rules[assessment.cluster.address] == .sweep
                 return Item(cluster: assessment.cluster,
                             markRead: policy.markRead,
-                            isFromRule: rules[assessment.cluster.address] == .sweep,
+                            isFromRule: isFromRule,
                             disposition: override?.disposition ?? policy.disposition(for: assessment.cluster.category),
                             unsubscribe: unsubscribeDecision(assessment.cluster, policy: policy, override: override),
-                            folder: override?.customFolder)
+                            folder: isFromRule ? approvedFolder(for: assessment.cluster, override: override) : override?.customFolder)
             }
         return CleanupPlan(items: items)
     }
@@ -138,7 +155,7 @@ public struct CleanupPlan: Sendable {
                 return Item(cluster: assessment.cluster, markRead: policy.markRead, isFromRule: true,
                             disposition: override?.disposition ?? policy.disposition(for: assessment.cluster.category),
                             unsubscribe: unsubscribeDecision(assessment.cluster, policy: policy, override: override),
-                            folder: override?.customFolder)
+                            folder: approvedFolder(for: assessment.cluster, override: override))
             }
         return CleanupPlan(items: items)
     }

@@ -102,8 +102,17 @@ public final class PlanExecutor {
         // been dealt with. Written up front, a sweep that failed or was stopped
         // would still leave rules behind, and the next tidy-up would sweep the
         // very senders the user stopped.
-        let recordRule = { (address: String) in
-            if recordRules { RuleStore.set(.sweep, for: address, in: self.modelContext) }
+        let recordRule = { (item: CleanupPlan.Item) in
+            guard recordRules else { return }
+            let address = item.cluster.address
+            RuleStore.set(.sweep, for: address, in: self.modelContext)
+            // Approved rules never take a folder from the model later
+            // (`CleanupPlan.approvedFolder`), so the user-category folder the
+            // user just approved is kept on the rule itself.
+            if !item.isFromRule, item.disposition == .fileIntoFolders, let category = item.cluster.userCategory,
+               item.folder == CleanupPlan.folder(for: category) {
+                RuleStore.setCustomFolder(item.folder, for: address, in: self.modelContext)
+            }
         }
 
         phase = .connecting
@@ -177,7 +186,7 @@ public final class PlanExecutor {
                 guard !uids.isEmpty else {
                     // Everything was held, which is the guard working, not a
                     // failure: the decision about the sender still stands.
-                    recordRule(item.cluster.address)
+                    recordRule(item)
                     continue
                 }
 
@@ -297,7 +306,7 @@ public final class PlanExecutor {
                 } else {
                     done += 1
                     succeeded.append(item.cluster.address)
-                    recordRule(item.cluster.address)
+                    recordRule(item)
                 }
                 lastOutcome = Outcome(messages: touched, senders: done, failedSenders: failedSenders)
                 phase = .applying(done: done + failedSenders, total: items.count)

@@ -568,8 +568,19 @@ What a category does, fail-closed:
   address you have written to, flagged mail and receipts keep their built-in
   treatment. Otherwise a category yields "File automatically" when
   `fileOutOfInbox` is true and "Keep" when it is false.
-- `CleanupPlan.Item` picks its folder in this order: the sender's own custom
+- A bulk sender in a category with `fileOutOfInbox` false is not suggested in
+  Sweep at all, unless the user already has a sweep rule for it.
+- A new suggestion picks its folder in this order: the sender's own custom
   folder, then `Grokbox/<label>`, then the built-in category folder.
+- An approved sweep rule never takes its folder from a user category
+  (`CleanupPlan.approvedFolder`): it files into the rule's custom folder, else
+  the built-in category folder, and unattended maintenance builds its plan
+  with no taxonomy. Without this, a model answer that arrives after approval
+  would move the sender's mail to a new `Grokbox/<label>` folder the user never
+  saw. When the user approves a suggestion that files into `Grokbox/<label>`,
+  `PlanExecutor` stores that folder as the rule's custom folder, which also
+  fixes the rule's disposition at "file into folders". The rule then keeps
+  doing what was approved.
 - Nothing becomes automatic. A recommendation is advice, and ADR-0007 still
   holds: no sweep happens without a rule or a click from the user.
 
