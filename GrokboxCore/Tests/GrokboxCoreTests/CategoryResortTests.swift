@@ -241,7 +241,7 @@ struct CategoryResortTests {
         final class Seen { var during: [Bool] = []; var readFiled: [Int] = [] }
         let seen = Seen()
         let reader = ResortModel(.answers([:]))
-        let model = ResortModel(.answers([:]), onAsk: { [engine = f.engine, account = f.account, taxonomy = f.editor.taxonomy] in
+        let model = ResortModel(.answers([:]), onAsk: { [engine = f.engine] in
             seen.during.append(engine.isResortingCategories)
         })
         await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
