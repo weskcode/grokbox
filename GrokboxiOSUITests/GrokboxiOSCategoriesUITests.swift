@@ -222,7 +222,14 @@ final class GrokboxiOSCategoriesUITests: XCTestCase {
         while !filed.exists && swipes < 12 { app.swipeUp(); swipes += 1 }
         wait(filed, 30)
         XCTAssertTrue(filed.label.contains("%"), "the percent the model gave: \(filed.label)")
-        XCTAssertTrue(app.staticTexts["Not sure which category"].exists || app.staticTexts.matching(NSPredicate(format: "label == 'Not sure which category'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Not sure which category"].exists)
+        // What VoiceOver reads: the row is one element, so its label must carry the same facts.
+        let rows = app.descendants(matching: .any).matching(identifier: "senderRow")
+        let filedRow = rows.matching(NSPredicate(format: "label CONTAINS 'Filed as '")).firstMatch
+        XCTAssertTrue(filedRow.exists, "a sender row says Filed as")
+        XCTAssertTrue(filedRow.label.range(of: #"Filed as .+, \d+ percent\."#, options: .regularExpression) != nil, filedRow.label)
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label CONTAINS 'Not sure which category.'")).firstMatch.exists,
+                      "a sender row says Not sure which category")
         snap("senders-filed-as")
     }
 
