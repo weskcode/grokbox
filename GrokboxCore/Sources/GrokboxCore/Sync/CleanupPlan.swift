@@ -120,7 +120,7 @@ public struct CleanupPlan: Sendable {
             // mail looks like — unless you explicitly ruled otherwise.
             .filter { !(policy.guardContacted && $0.cluster.everContacted) || rules[$0.cluster.address] == .sweep }
             .filter { $0.verdict == .bulk || rules[$0.cluster.address] == .sweep }
-            .filter { $0.cluster.userCategory?.fileOutOfInbox != false || rules[$0.cluster.address] == .sweep }
+            .filter { !isKeptInInboxByCategory($0.cluster.userCategory, rule: rules[$0.cluster.address]) }
             .sorted { $0.cluster.messageCount > $1.cluster.messageCount }
             .map { assessment in
                 let override = overrides[assessment.cluster.address]
@@ -133,6 +133,12 @@ public struct CleanupPlan: Sendable {
                             folder: isFromRule ? approvedFolder(for: assessment.cluster, override: override) : override?.customFolder)
             }
         return CleanupPlan(items: items)
+    }
+
+    /// A sender in one of the user's keep-in-inbox categories is not suggested
+    /// for Sweep, unless the user already has a sweep rule for it.
+    public static func isKeptInInboxByCategory(_ category: UserCategory?, rule: RuleDecision?) -> Bool {
+        category?.fileOutOfInbox == false && rule != .sweep
     }
 
     /// Whether the policy allows pressing this sender's one-click link without

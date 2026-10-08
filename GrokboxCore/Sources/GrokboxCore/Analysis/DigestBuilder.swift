@@ -6,7 +6,8 @@ import SwiftData
 @MainActor
 public enum DigestBuilder {
     @discardableResult
-    public static func build(for accounts: [MailAccount], in context: ModelContext, keepHistory: Int = 30) throws -> InboxDigest {
+    public static func build(for accounts: [MailAccount], in context: ModelContext, taxonomy: CategoryTaxonomy = .current,
+                             keepHistory: Int = 30) throws -> InboxDigest {
         let ids = accounts.map(\.id)
         let scopeKey = accounts.count == 1 ? accounts[0].id.uuidString : "all"
         let scopeLabel = accounts.count == 1 ? accounts[0].displayName : "All accounts (\(accounts.count))"
@@ -72,7 +73,10 @@ public enum DigestBuilder {
 
         let profiles = try context.fetch(FetchDescriptor<SenderProfile>(predicate: #Predicate { ids.contains($0.accountID) }))
         let rules = RuleStore.all(in: context)
-        let pendingBulk = profiles.filter { $0.verdict == .bulk && $0.pendingCount > 0 && rules[$0.address] != .keep }
+        let pendingBulk = profiles.filter {
+            $0.verdict == .bulk && $0.pendingCount > 0 && rules[$0.address] != .keep
+                && !CleanupPlan.isKeptInInboxByCategory(taxonomy.category(for: $0.userCategoryKey), rule: rules[$0.address])
+        }
         digest.pendingBulkSenders = pendingBulk.count
         digest.pendingBulkMessages = pendingBulk.reduce(0) { $0 + $1.pendingCount }
         digest.unsubscribeCandidates = profiles.filter { $0.recommendation == .unsubscribeAndSweep }.count
