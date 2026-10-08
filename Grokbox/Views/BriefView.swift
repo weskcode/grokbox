@@ -12,6 +12,8 @@ struct BriefView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
     @Query private var classified: [MessageHeader]
     @Query private var contacts: [ContactedAddress]
     @Query(sort: \CleanupAction.performedAt, order: .reverse) private var allActions: [CleanupAction]
@@ -442,7 +444,10 @@ struct BriefView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.25)))
         .padding(.bottom, 12)
         .task(id: toast.id) {
-            // Long enough to read and to reach Undo.
+            // Long enough to read and to reach Undo. With VoiceOver or Switch Control,
+            // reaching Undo can take longer than any fixed time, so the toast waits
+            // for Undo or Dismiss.
+            guard !voiceOverEnabled, !switchControlEnabled else { return }
             try? await Task.sleep(for: .seconds(12))
             if self.toast?.id == toast.id { self.toast = nil }
         }
