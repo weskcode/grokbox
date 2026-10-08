@@ -582,7 +582,7 @@ public final class SyncEngine {
     /// asked again. Without it the same failing senders, largest first, would
     /// fill every pass's limit and no one else would be sorted. In memory only:
     /// a relaunch asks them again.
-    private var classifyRetryAfter: [String: Date] = [:]
+    @ObservationIgnored private var classifyRetryAfter: [String: Date] = [:]
     nonisolated static let classifyRetryInterval: TimeInterval = 30 * 60
 
     func isWaitingToRetryClassify(_ profileKey: String, now: Date = Date()) -> Bool {

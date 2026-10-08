@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import SwiftData
+import Observation
 @testable import GrokboxCore
 
 private struct ScriptedFailure: Error {}
@@ -189,6 +190,17 @@ struct UserCategoryPassTests {
         #expect(pass.failed == 0 && pass.filed == 4, "the pass went on to the other senders")
         let bank = try #require(f.profiles["bank"])
         #expect(!f.engine.isWaitingToRetryClassify(bank.key))
+    }
+
+    @Test func theRetryListDoesNotRedrawViews() async throws {
+        let f = try fixture()
+        final class Flag: @unchecked Sendable { var fired = false }
+        let flag = Flag()
+        let bank = try #require(f.profiles["bank"])
+        withObservationTracking { _ = f.engine.isWaitingToRetryClassify(bank.key) } onChange: { flag.fired = true }
+        _ = await f.engine.classifyUserCategories(account: f.account, model: ClassifyingModel(script), taxonomy: taxonomy)
+        f.engine.forgetClassifyFailures()
+        #expect(!flag.fired, "bookkeeping only; nothing on screen reads it")
     }
 
     @Test func elevenFailingSendersDoNotStarveTheRest() async throws {
