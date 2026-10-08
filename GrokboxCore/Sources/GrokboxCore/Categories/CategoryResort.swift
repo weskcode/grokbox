@@ -29,7 +29,8 @@ extension CategoryEditor {
     ///
     /// If the model is unavailable, or answers for no sender at all, the earlier
     /// answers are put back and the state is `.failed`: a model that cannot answer must
-    /// not leave every sender unsorted. Moves no mail.
+    /// not leave every sender unsorted. A sender whose call fails is skipped for the
+    /// rest of the run, so the others still get sorted. Moves no mail.
     public func sortAgain(accounts: [MailAccount], model: (any TextModel)?, engine: SyncEngine, in context: ModelContext) async {
         guard !resortState.isRunning else { return }
         let taxonomy = self.taxonomy
@@ -50,27 +51,30 @@ extension CategoryEditor {
             }
         }
 
+        engine.forgetClassifyFailures()
         for account in accounts { SenderProfileBuilder.resetUserCategories(for: account, in: context, taxonomy: taxonomy) }
-        let total = accounts.reduce(0) { $0 + Self.pending(in: $1, taxonomy: taxonomy, context: context) }
+        let total = accounts.reduce(0) { $0 + Self.pending(in: $1, taxonomy: taxonomy, context: context, engine: engine) }
         resortState = .running(done: 0, total: total)
 
         var processed = 0
+        var answered = 0
         var stalled = false
         outer: for account in accounts {
             while !Task.isCancelled {
-                let waiting = Self.pending(in: account, taxonomy: taxonomy, context: context)
+                let waiting = Self.pending(in: account, taxonomy: taxonomy, context: context, engine: engine)
                 if waiting == 0 { break }
-                _ = await engine.classifyIntoUserCategories(account: account, model: model, taxonomy: taxonomy, limit: Self.resortChunk)
-                let left = Self.pending(in: account, taxonomy: taxonomy, context: context)
+                let pass = await engine.classifyUserCategories(account: account, model: model, taxonomy: taxonomy, limit: Self.resortChunk)
+                answered += pass.answered
+                let left = Self.pending(in: account, taxonomy: taxonomy, context: context, engine: engine)
                 processed += waiting - left
                 resortState = .running(done: min(processed, total), total: total)
                 // No sender moved on: the model stopped answering. Do not loop forever.
-                if left >= waiting { stalled = true; break outer }
+                if pass.unsupported || left >= waiting { stalled = true; break outer }
             }
             if Task.isCancelled { break }
         }
 
-        if processed == 0, total > 0 {
+        if answered == 0, total > 0 {
             for account in accounts {
                 for profile in SenderProfileBuilder.profiles(for: account, in: context) {
                     guard let was = before[profile.key] else { continue }
@@ -96,10 +100,11 @@ extension CategoryEditor {
     public func dismissResort() { resortState = .idle }
 
     /// The senders `classifyIntoUserCategories` would still ask about.
-    static func pending(in account: MailAccount, taxonomy: CategoryTaxonomy, context: ModelContext) -> Int {
+    static func pending(in account: MailAccount, taxonomy: CategoryTaxonomy, context: ModelContext, engine: SyncEngine) -> Int {
         SenderProfileBuilder.profiles(for: account, in: context).filter {
-            ($0.userCategoryKey == nil && $0.userCategoryEvidence == nil)
-                || ($0.userCategoryKey != nil && taxonomy.category(for: $0.userCategoryKey) == nil)
+            (($0.userCategoryKey == nil && $0.userCategoryEvidence == nil)
+                || ($0.userCategoryKey != nil && taxonomy.category(for: $0.userCategoryKey) == nil))
+                && !engine.isWaitingToRetryClassify($0.key)
         }.count
     }
 
@@ -115,7 +120,8 @@ extension CategoryEditor {
         var text = "Sorted \(filed) sender\(filed == 1 ? "" : "s") into your categories. \(unsure) \(unsure == 1 ? "is" : "are") not sure which category."
         if waiting > 0 {
             text += stopped ? " Stopped early; \(waiting) will be sorted the next time Grokbox reads."
-                : stalled ? " The model stopped answering; \(waiting) will be sorted the next time Grokbox reads." : ""
+                : stalled ? " The model stopped answering; \(waiting) will be sorted the next time Grokbox reads."
+                : " The model couldn't answer for \(waiting); Grokbox will try again later."
         }
         return text
     }

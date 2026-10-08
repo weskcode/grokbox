@@ -117,11 +117,59 @@ struct UserCategoryPassTests {
         await model.resetAsked()
         await model.set("broken@x.example", hit("finance", 0.7, "now it works"))
 
-        let second = await f.engine.classifyIntoUserCategories(account: f.account, model: model, taxonomy: taxonomy)
-        #expect(await model.asked == ["broken@x.example"], "only the never-answered sender is asked again")
+        let later = Date().addingTimeInterval(SyncEngine.classifyRetryInterval + 1)
+        let second = await f.engine.classifyIntoUserCategories(account: f.account, model: model, taxonomy: taxonomy, now: later)
+        #expect(await model.asked == ["broken@x.example"], "only the never-answered sender is asked again, once the retry interval is up")
         #expect(second == 1)
         #expect(f.profiles["broken"]?.userCategoryKey == "finance")
         #expect(f.profiles["shop"]?.userCategoryEvidence == "Not sure which of your categories fits", "abstain survives")
+    }
+
+    @Test func aFailedSenderIsNotAskedAgainUntilTheRetryInterval() async throws {
+        let f = try fixture()
+        let model = ClassifyingModel(script)
+        let first = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
+        #expect(first.failed == 1)
+        #expect(first.filed == 2 && first.abstained == 2)
+        await model.resetAsked()
+
+        let soon = Date().addingTimeInterval(SyncEngine.classifyRetryInterval - 60)
+        let second = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy, now: soon)
+        #expect(await model.asked.isEmpty, "the next IDLE-triggered read does not ask the failing sender again")
+        #expect(second == SyncEngine.UserCategoryPass())
+    }
+
+    @Test func elevenFailingSendersDoNotStarveTheRest() async throws {
+        let f = try fixture(extra: 11)
+        // The eleven largest senders fail every time; the five named ones answer.
+        for profile in f.profiles.values where !profile.address.hasPrefix("extra") { profile.messageCount = 1 }
+        try f.context.save()
+        var failing = script
+        for n in 0..<11 { failing["extra\(n)@x.example"] = .failure(ScriptedFailure()) }
+        let model = ClassifyingModel(failing)
+
+        let first = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy, limit: 10)
+        #expect(first.failed == 10 && first.answered == 0)
+        let second = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy, limit: 10)
+        #expect(second.failed == 2, "the eleventh failing sender and broken@")
+        #expect(second.filed == 2, "bank and school were reached")
+        #expect(f.profiles["bank"]?.userCategoryKey == "finance")
+        #expect(f.profiles["school"]?.userCategoryKey == "kids")
+        let asked = await model.asked
+        #expect(asked.filter { $0.hasPrefix("extra") }.count == 11, "no failing sender was asked twice")
+    }
+
+    @Test func aRealAnswerThatReadsLikeNotSupportedDoesNotStopThePass() async throws {
+        let f = try fixture()
+        var lookalike = script
+        lookalike["bank@x.example"] = .success(ClassifyResult(categoryKey: nil, confidence: 0, reason: "not supported"))
+        let model = ClassifyingModel(lookalike)
+        let pass = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
+        #expect(!pass.unsupported)
+        #expect(await model.asked.count == 5, "the pass went on past the first sender")
+        #expect(f.profiles["bank"]?.userCategoryEvidence == SyncEngine.userCategoryAbstainEvidence, "it is an abstain")
+        #expect(ClassifyResult(categoryKey: nil, confidence: 0, reason: "not supported").isSupported)
+        #expect(!ClassifyResult.notSupported.isSupported)
     }
 
     @Test func aResetMakesEverySenderEligibleAgain() async throws {
@@ -130,6 +178,8 @@ struct UserCategoryPassTests {
         _ = await f.engine.classifyIntoUserCategories(account: f.account, model: model, taxonomy: taxonomy)
         await model.resetAsked()
 
+        // As "Sort my senders again" does: forget recent failures, then reset.
+        f.engine.forgetClassifyFailures()
         SenderProfileBuilder.resetUserCategories(for: f.account, in: f.context, taxonomy: taxonomy)
         _ = await f.engine.classifyIntoUserCategories(account: f.account, model: model, taxonomy: taxonomy)
         #expect(await model.asked.count == 5)

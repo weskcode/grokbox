@@ -7,16 +7,24 @@ public struct ClassifyResult: Sendable, Equatable {
     /// 0...1. Not a calibrated probability (ADR-0025).
     public var confidence: Double
     public var reason: String
+    /// False only for `notSupported`. A flag rather than a value to compare,
+    /// so no real answer can be mistaken for it.
+    public var isSupported: Bool
 
     public init(categoryKey: String?, confidence: Double, reason: String) {
+        self.init(categoryKey: categoryKey, confidence: confidence, reason: reason, isSupported: true)
+    }
+
+    private init(categoryKey: String?, confidence: Double, reason: String, isSupported: Bool) {
         self.categoryKey = categoryKey
         self.confidence = confidence
         self.reason = reason
+        self.isSupported = isSupported
     }
 
     /// What a `TextModel` that cannot classify returns. The engine stops asking
     /// that model rather than recording every sender as "not sure".
-    public static let notSupported = ClassifyResult(categoryKey: nil, confidence: 0, reason: "not supported")
+    public static let notSupported = ClassifyResult(categoryKey: nil, confidence: 0, reason: "not supported", isSupported: false)
 }
 
 /// The rule that turns a `ClassifyResult` into a category or into nothing.

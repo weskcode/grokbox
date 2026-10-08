@@ -564,40 +564,80 @@ public final class SyncEngine {
         return done
     }
 
+    /// What one `classifyUserCategories` call did.
+    public struct UserCategoryPass: Sendable, Equatable {
+        /// Senders that landed in a category.
+        public var filed = 0
+        /// Senders the model answered for but could not place.
+        public var abstained = 0
+        /// Senders whose call failed. Not asked again until `classifyRetryInterval` has passed.
+        public var failed = 0
+        /// The model cannot classify at all; the pass stopped at the first sender.
+        public var unsupported = false
+
+        public var answered: Int { filed + abstained }
+    }
+
+    /// Senders whose classify call failed, by profile key, and when they may be
+    /// asked again. Without it the same failing senders, largest first, would
+    /// fill every pass's limit and no one else would be sorted. In memory only:
+    /// a relaunch asks them again.
+    private var classifyRetryAfter: [String: Date] = [:]
+    nonisolated static let classifyRetryInterval: TimeInterval = 30 * 60
+
+    func isWaitingToRetryClassify(_ profileKey: String, now: Date = Date()) -> Bool {
+        classifyRetryAfter[profileKey].map { $0 > now } ?? false
+    }
+
+    /// For "Sort my senders again": the user asked for every sender now.
+    func forgetClassifyFailures() { classifyRetryAfter = [:] }
+
     /// Asks the local model which of the user's categories each sender fits.
     /// Public so a "re-sort" can run it on its own after `resetUserCategories`.
-    ///
-    /// A sender is a candidate when it was never asked, or when its stored key
-    /// is no longer in the taxonomy. An abstain is recorded, so it is not
-    /// asked again every run. A failure for one sender leaves it unasked and
-    /// moves on. Returns how many senders landed in a category.
+    /// Returns how many senders landed in a category.
     public func classifyIntoUserCategories(account: MailAccount, model: any TextModel, taxonomy: CategoryTaxonomy = .current,
-                                           limit: Int = 40) async -> Int {
-        guard !taxonomy.isEmpty else { return 0 }
+                                           limit: Int = 40, now: Date = Date()) async -> Int {
+        await classifyUserCategories(account: account, model: model, taxonomy: taxonomy, limit: limit, now: now).filed
+    }
+
+    /// A sender is a candidate when it was never asked, or when its stored key
+    /// is no longer in the taxonomy, and its last call did not fail within
+    /// `classifyRetryInterval`. An abstain is recorded, so it is not asked
+    /// again every run. A failure for one sender leaves it unasked and moves on.
+    public func classifyUserCategories(account: MailAccount, model: any TextModel, taxonomy: CategoryTaxonomy = .current,
+                                       limit: Int = 40, now: Date = Date()) async -> UserCategoryPass {
+        var pass = UserCategoryPass()
+        guard !taxonomy.isEmpty else { return pass }
         let candidates = SenderProfileBuilder.profiles(for: account, in: modelContext)
             .filter { ($0.userCategoryKey == nil && $0.userCategoryEvidence == nil)
                 || ($0.userCategoryKey != nil && taxonomy.category(for: $0.userCategoryKey) == nil) }
+            .filter { !isWaitingToRetryClassify($0.key, now: now) }
             .sorted { $0.messageCount > $1.messageCount }
             .prefix(limit)
-        var filed = 0
         for profile in candidates {
             guard !Task.isCancelled else { break }
             let request = CategorizeRequest(
                 displayName: profile.displayName, address: profile.address, sampleSubjects: profile.sampleSubjects,
                 messageCount: profile.messageCount, unreadRatio: profile.unreadRatio, hasUnsubscribeLink: profile.hasUnsubscribeLink
             )
-            guard let result = try? await model.classify(request, taxonomy: taxonomy) else { continue }
+            guard let result = try? await model.classify(request, taxonomy: taxonomy) else {
+                classifyRetryAfter[profile.key] = now.addingTimeInterval(Self.classifyRetryInterval)
+                pass.failed += 1
+                continue
+            }
             // This backend cannot classify: asking again would only mark every sender "not sure".
-            if result == .notSupported { break }
+            if !result.isSupported { pass.unsupported = true; break }
+            classifyRetryAfter[profile.key] = nil
             if let category = TaxonomyDecision.resolve(result, in: taxonomy) {
                 SenderProfileBuilder.setUserCategory(category, evidence: Self.userCategoryEvidence(for: category, result), on: profile, taxonomy: taxonomy)
-                filed += 1
+                pass.filed += 1
             } else {
                 SenderProfileBuilder.setUserCategory(nil, evidence: Self.userCategoryAbstainEvidence, on: profile, taxonomy: taxonomy)
+                pass.abstained += 1
             }
         }
         try? modelContext.save()
-        return filed
+        return pass
     }
 
     static let userCategoryAbstainEvidence = "Not sure which of your categories fits"

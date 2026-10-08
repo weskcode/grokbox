@@ -30,6 +30,24 @@ private actor ResortModel: TextModel {
 @MainActor
 private final class ProgressLog { var states: [ResortState] = [] }
 
+private struct ResortFailure: Error {}
+
+/// Throws for the listed senders and files everyone else under Finance.
+private actor FlakyResortModel: TextModel {
+    nonisolated let name = "Flaky resort stub"
+    let failing: Set<String>
+    private(set) var asked: [String] = []
+    init(failing: Set<String>) { self.failing = failing }
+    func availability() async -> ModelAvailability { .available }
+    func read(_ request: ReadRequest) async throws -> ReadResult { ReadResult(summary: "", importance: .noise, reason: "") }
+    func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult { CategorizeResult(category: .unknown, reason: "") }
+    func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        asked.append(request.address)
+        if failing.contains(request.address) { throw ResortFailure() }
+        return ClassifyResult(categoryKey: "finance", confidence: 0.9, reason: "bank")
+    }
+}
+
 @MainActor
 @Suite(.serialized)
 struct CategoryResortTests {
@@ -107,6 +125,26 @@ struct CategoryResortTests {
         #expect(profile(f, 1).userCategoryKey == nil && profile(f, 1).userCategoryEvidence == SyncEngine.userCategoryAbstainEvidence)
         #expect(profile(f, 2).userCategoryKey == nil && profile(f, 2).userCategoryEvidence == nil, "never asked stays never asked")
         #expect(profile(f, 0).recommendation == .fileAutomatically, "the recommendation went back with the answer")
+    }
+
+    @Test func elevenFailingSendersDoNotStallTheResort() async throws {
+        let f = try fixture(senders: 16)
+        let failing = Set((0..<11).map { "s\($0)@x.example" })
+        let model = FlakyResortModel(failing: failing)
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+
+        guard case .finished(let summary) = f.editor.resortState else { Issue.record("not finished: \(f.editor.resortState)"); return }
+        #expect((11..<16).allSatisfy { profile(f, $0).userCategoryKey == "finance" }, "the senders after the failing ones were sorted")
+        #expect(await model.asked.count == 16, "each sender asked once")
+        #expect(summary == "Sorted 5 senders into your categories. 0 are not sure which category. The model couldn't answer for 11; Grokbox will try again later.")
+    }
+
+    @Test func aSecondSortAgainAsksTheSendersThatFailedBefore() async throws {
+        let f = try fixture(senders: 3)
+        let model = FlakyResortModel(failing: ["s0@x.example"])
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        #expect(await model.asked.filter { $0 == "s0@x.example" }.count == 2, "the user asked for every sender")
     }
 
     @Test func anUnavailableOrMissingModelFailsBeforeTouchingAnything() async throws {
