@@ -25,6 +25,17 @@ public struct UserCategory: Codable, Sendable, Equatable, Hashable, Identifiable
         self.examples = examples
         self.fileOutOfInbox = fileOutOfInbox
     }
+
+    /// Missing fields take their defaults; a category missing its key or
+    /// label then fails validation instead of failing the whole decode.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(key: try container.decodeIfPresent(String.self, forKey: .key) ?? "",
+                  label: try container.decodeIfPresent(String.self, forKey: .label) ?? "",
+                  description: try container.decodeIfPresent(String.self, forKey: .description) ?? "",
+                  examples: try container.decodeIfPresent([String].self, forKey: .examples) ?? [],
+                  fileOutOfInbox: try container.decodeIfPresent(Bool.self, forKey: .fileOutOfInbox) ?? false)
+    }
 }
 
 /// The user's categories and the triage cut points, as one value the UI edits
@@ -40,6 +51,15 @@ public struct CategoryTaxonomy: Codable, Sendable, Equatable {
     }
 
     public static let empty = CategoryTaxonomy()
+
+    /// Missing fields take their defaults, so data written by an older build
+    /// (or one with fields added since) still decodes. Unreadable categories
+    /// decode as none. Nothing here validates; `load` does.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(categories: (try? container.decodeIfPresent([UserCategory].self, forKey: .categories)) ?? [],
+                  thresholds: (try? container.decodeIfPresent(TriageThresholds.self, forKey: .thresholds)) ?? .standard)
+    }
 
     public var isEmpty: Bool { categories.isEmpty }
 

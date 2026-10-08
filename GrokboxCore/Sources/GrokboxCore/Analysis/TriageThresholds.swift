@@ -20,6 +20,21 @@ public struct TriageThresholds: Codable, Sendable, Equatable {
     public static let standard = TriageThresholds()
 }
 
+extension TriageThresholds {
+    /// A missing or unreadable value takes its default, so stored data from an
+    /// older or newer build still loads; `CategoryTaxonomy.load` then validates.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let standard = TriageThresholds.standard
+        func value(_ key: CodingKeys, _ fallback: Double) -> Double {
+            (try? container.decodeIfPresent(Double.self, forKey: key)) ?? fallback
+        }
+        self.init(actionRequired: value(.actionRequired, standard.actionRequired),
+                  actionNotRequired: value(.actionNotRequired, standard.actionNotRequired),
+                  categoryConfidence: value(.categoryConfidence, standard.categoryConfidence))
+    }
+}
+
 /// Turns the model's action likelihood into an `Importance`. Pure, so the
 /// band edges are testable without a model.
 public enum Triage {

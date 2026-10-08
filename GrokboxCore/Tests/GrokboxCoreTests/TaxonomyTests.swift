@@ -140,6 +140,89 @@ struct TaxonomyPersistenceTests {
         #expect(CategoryTaxonomy.load(from: defaults) == .empty)
     }
 
+    private func store(_ json: String, in defaults: UserDefaults) {
+        defaults.set(Data(json.utf8), forKey: "grokbox.categoryTaxonomy")
+    }
+
+    private let financeJSON = #"{"key":"finance","label":"Finance","description":"Banks.","examples":[],"fileOutOfInbox":true}"#
+
+    @Test func handEditedThresholdsFallBackToTheStandardOnesAndKeepTheCategories() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        for thresholds in [
+            #"{"actionRequired":0,"actionNotRequired":0,"categoryConfidence":0.6}"#,
+            #"{"actionRequired":0.3,"actionNotRequired":0.5,"categoryConfidence":0.6}"#,
+            #"{"actionRequired":"NaN","actionNotRequired":0.9,"categoryConfidence":0.6}"#,
+            #"{"actionRequired":1.5,"actionNotRequired":0.2,"categoryConfidence":0.6}"#,
+            #"{"actionRequired":0.55,"actionNotRequired":0.2,"categoryConfidence":-1}"#,
+        ] {
+            store(#"{"categories":["# + financeJSON + #"],"thresholds":"# + thresholds + "}", in: defaults)
+            let loaded = CategoryTaxonomy.load(from: defaults)
+            #expect(loaded.thresholds == .standard, "\(thresholds)")
+            #expect(loaded.categories.map(\.key) == ["finance"], "\(thresholds)")
+        }
+    }
+
+    @Test func aNotANumberStringReadsAsTheDefaultForThatField() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        store(#"{"categories":[],"thresholds":{"actionRequired":"NaN","actionNotRequired":0.3,"categoryConfidence":0.7}}"#, in: defaults)
+        #expect(CategoryTaxonomy.load(from: defaults).thresholds == TriageThresholds(actionRequired: 0.55, actionNotRequired: 0.3, categoryConfidence: 0.7))
+    }
+
+    @Test func invalidCategoriesAreDroppedAndValidThresholdsKept() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let thresholds = #"{"actionRequired":0.7,"actionNotRequired":0.3,"categoryConfidence":0.5}"#
+        for categories in [
+            #"[{"key":"People!","label":"People","description":"d"}]"#,
+            "[" + financeJSON + "," + financeJSON + "]",
+            #"[{"key":"x","label":"","description":"d"}]"#,
+        ] {
+            store(#"{"categories":"# + categories + #","thresholds":"# + thresholds + "}", in: defaults)
+            let loaded = CategoryTaxonomy.load(from: defaults)
+            #expect(loaded.categories.isEmpty, "\(categories)")
+            #expect(loaded.thresholds == TriageThresholds(actionRequired: 0.7, actionNotRequired: 0.3, categoryConfidence: 0.5))
+        }
+    }
+
+    @Test func nothingValidLoadsAsEmpty() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        store(#"{"categories":[{"key":"BAD","label":"x","description":"d"}],"thresholds":{"actionRequired":0.1,"actionNotRequired":0.9}}"#, in: defaults)
+        #expect(CategoryTaxonomy.load(from: defaults) == .empty)
+    }
+
+    @Test func missingOptionalFieldsTakeTheirDefaults() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        store(#"{"categories":[{"key":"kids","label":"Kids","description":"School."}]}"#, in: defaults)
+        let loaded = CategoryTaxonomy.load(from: defaults)
+        #expect(loaded.categories == [UserCategory(key: "kids", label: "Kids", description: "School.", examples: [], fileOutOfInbox: false)])
+        #expect(loaded.thresholds == .standard)
+    }
+
+    @Test func fieldsFromANewerBuildAreIgnored() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        store(#"{"version":3,"categories":[{"key":"kids","label":"Kids","description":"School.","colour":"blue"}],"thresholds":{"actionRequired":0.6,"actionNotRequired":0.2,"categoryConfidence":0.6,"spam":0.9}}"#, in: defaults)
+        let loaded = CategoryTaxonomy.load(from: defaults)
+        #expect(loaded.categories.map(\.key) == ["kids"])
+        #expect(loaded.thresholds.actionRequired == 0.6)
+    }
+
+    @Test func garbageShapesLoadAsEmpty() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        for json in ["[]", "42", #""text""#, "{", #"{"categories":"finance"}"#] {
+            store(json, in: defaults)
+            let loaded = CategoryTaxonomy.load(from: defaults)
+            #expect(loaded.categories.isEmpty, "\(json)")
+            #expect(loaded.thresholds == .standard, "\(json)")
+        }
+    }
+
+    @Test func loadingInvalidDataNeverRewritesIt() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let stored = #"{"categories":[],"thresholds":{"actionRequired":0,"actionNotRequired":0,"categoryConfidence":0}}"#
+        store(stored, in: defaults)
+        _ = CategoryTaxonomy.load(from: defaults)
+        #expect(defaults.data(forKey: "grokbox.categoryTaxonomy") == Data(stored.utf8), "kept until the user saves")
+    }
+
     @Test func lookupByKey() {
         let taxonomy = CategoryTaxonomy(categories: [category()])
         #expect(taxonomy.category(for: "finance")?.label == "Finance")
