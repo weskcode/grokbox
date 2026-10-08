@@ -52,7 +52,9 @@ public enum GrokboxStore {
         public let isEphemeral: Bool
     }
 
-    public static func open(inMemory: Bool = false) -> Opened {
+    /// `url` is for tests that open a store file they wrote; the apps pass nil
+    /// and get SwiftData's default location.
+    public static func open(inMemory: Bool = false, url: URL? = nil) -> Opened {
         let schema = Schema(versionedSchema: GrokboxSchemaV1.self)
 
         if inMemory {
@@ -64,7 +66,8 @@ public enum GrokboxStore {
                           recovery: nil, isEphemeral: true)
         }
 
-        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        let config = url.map { ModelConfiguration(schema: schema, url: $0) }
+            ?? ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
 
         // 1. The normal path.
         if let container = try? ModelContainer(for: schema, migrationPlan: GrokboxMigrationPlan.self,
@@ -75,7 +78,7 @@ public enum GrokboxStore {
         // 2. Move the unreadable store aside and start a fresh one. Nothing is
         //    deleted — the old files are kept next to the new store so they can
         //    be inspected or recovered by hand.
-        let moved = archiveExistingStore()
+        let moved = archiveExistingStore(at: url ?? storeURL)
         if let container = try? ModelContainer(for: schema, migrationPlan: GrokboxMigrationPlan.self,
                                                configurations: config) {
             return Opened(
@@ -105,8 +108,8 @@ public enum GrokboxStore {
     }
 
     @discardableResult
-    static func archiveExistingStore() -> Bool {
-        guard let store = storeURL else { return false }
+    static func archiveExistingStore(at store: URL?) -> Bool {
+        guard let store else { return false }
         let fm = FileManager.default
         guard fm.fileExists(atPath: store.path) else { return false }
         // A stable suffix, so repeated failures overwrite one backup rather than
