@@ -51,6 +51,8 @@ extension CategoryEditor {
             }
         }
 
+        engine.isResortingCategories = true
+        defer { engine.isResortingCategories = false }
         engine.forgetClassifyFailures()
         for account in accounts { SenderProfileBuilder.resetUserCategories(for: account, in: context, taxonomy: taxonomy) }
         let total = accounts.reduce(0) { $0 + Self.pending(in: $1, taxonomy: taxonomy, context: context, engine: engine) }

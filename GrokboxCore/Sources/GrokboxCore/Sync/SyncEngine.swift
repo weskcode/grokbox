@@ -511,7 +511,7 @@ public final class SyncEngine {
             try Task.checkCancellation()
 
             // Local model only: the Jev fallback above never sees the taxonomy (ADR-0025).
-            let filed = await classifyIntoUserCategories(account: account, model: model, limit: 40)
+            let filed = await classifyAfterRead(account: account, model: model)
             try Task.checkCancellation()
 
             account.lastReadAt = Date()
@@ -591,6 +591,17 @@ public final class SyncEngine {
 
     /// For "Sort my senders again": the user asked for every sender now.
     func forgetClassifyFailures() { classifyRetryAfter = [:] }
+
+    /// True while "Sort my senders again" runs. A read pass then leaves user
+    /// categories to it, so the model is not asked about the same senders
+    /// twice and the re-sort's restore cannot overwrite a fresh answer.
+    public internal(set) var isResortingCategories = false
+
+    /// The read pass's category step.
+    func classifyAfterRead(account: MailAccount, model: any TextModel, taxonomy: CategoryTaxonomy = .current) async -> Int {
+        guard !isResortingCategories else { return 0 }
+        return await classifyIntoUserCategories(account: account, model: model, taxonomy: taxonomy, limit: 40)
+    }
 
     /// Asks the local model which of the user's categories each sender fits.
     /// Public so a "re-sort" can run it on its own after `resetUserCategories`.

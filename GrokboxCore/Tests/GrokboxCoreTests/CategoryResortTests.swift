@@ -139,6 +139,27 @@ struct CategoryResortTests {
         #expect(summary == "Sorted 5 senders into your categories. 0 are not sure which category. The model couldn't answer for 11; Grokbox will try again later.")
     }
 
+    @Test func aReadPassLeavesCategoriesAloneWhileASortRuns() async throws {
+        let f = try fixture(senders: 3)
+        final class Seen { var during: [Bool] = []; var readFiled: [Int] = [] }
+        let seen = Seen()
+        let reader = ResortModel(.answers([:]))
+        let model = ResortModel(.answers([:]), onAsk: { [engine = f.engine, account = f.account, taxonomy = f.editor.taxonomy] in
+            seen.during.append(engine.isResortingCategories)
+        })
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        #expect(seen.during == [true, true, true])
+        #expect(!f.engine.isResortingCategories, "cleared when the sort ends")
+
+        SenderProfileBuilder.resetUserCategories(for: f.account, in: f.context, taxonomy: f.editor.taxonomy)
+        f.engine.isResortingCategories = true
+        #expect(await f.engine.classifyAfterRead(account: f.account, model: reader, taxonomy: f.editor.taxonomy) == 0)
+        #expect(await reader.asked.isEmpty, "the read pass asked nothing during a sort")
+        f.engine.isResortingCategories = false
+        _ = await f.engine.classifyAfterRead(account: f.account, model: reader, taxonomy: f.editor.taxonomy)
+        #expect(await reader.asked.count == 3, "and asks again once it is over")
+    }
+
     @Test func aSecondSortAgainAsksTheSendersThatFailedBefore() async throws {
         let f = try fixture(senders: 3)
         let model = FlakyResortModel(failing: ["s0@x.example"])
