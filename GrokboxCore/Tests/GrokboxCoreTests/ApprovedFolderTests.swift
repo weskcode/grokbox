@@ -67,3 +67,105 @@ struct ApprovedFolderTests {
         #expect(!mailbox.exists("Grokbox/Kids"), "no folder was created from a model answer")
     }
 }
+
+/// "Always sweep" from Senders or Sweep records the `Grokbox/<label>` folder
+/// the user was shown, and nothing else (ADR-0007, ADR-0025).
+@MainActor
+@Suite(.serialized)
+struct ApproveSweepTests {
+    private func cluster(_ address: String = "bank@x.example", userCategory: UserCategory? = finance) -> SenderCluster {
+        SenderCluster(address: address, displayName: address, domain: "x.example", mailbox: "INBOX",
+                      uids: [1, 2], unreadUIDs: [1, 2], messageCount: 2, unreadCount: 2, flaggedCount: 0, sweptCount: 0,
+                      newest: .now, oldest: .now, hasUnsubscribeLink: false, unsubscribeValue: nil,
+                      supportsOneClickUnsubscribe: false, everContacted: false, sampleSubjects: [],
+                      category: .newsletter, userCategory: userCategory)
+    }
+
+    private func override(_ address: String, in context: ModelContext) -> SenderOverride? {
+        RuleStore.overrides(in: context)[address]
+    }
+
+    @Test func approvingASenderInAUserCategoryPinsItsFolderAndTheRuleFilesThere() throws {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let sender = cluster()
+        RuleStore.approveSweep(sender, policy: .gentle, in: context)
+        let rule = try #require(override(sender.address, in: context))
+        #expect(rule.decision == .sweep)
+        #expect(rule.customFolder == "Grokbox/Finance")
+        #expect(rule.disposition == .fileIntoFolders)
+
+        let plan = CleanupPlan.fromRules([SenderAssessment(cluster: sender, verdict: .bulk, score: 10, reasons: [])],
+                                         rules: RuleStore.all(in: context), policy: .gentle, overrides: RuleStore.overrides(in: context))
+        #expect(plan.items.map(\.folder) == ["Grokbox/Finance"], "the folder shown is where the rule files")
+    }
+
+    @Test func aKeepRuleTurnedIntoSweepPinsTheFolderToo() {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let sender = cluster()
+        RuleStore.set(.keep, for: sender.address, in: context)
+        RuleStore.approveSweep(sender, policy: .gentle, in: context)
+        #expect(override(sender.address, in: context)?.customFolder == "Grokbox/Finance")
+    }
+
+    @Test func aSenderWithoutAUserCategoryGetsAPlainSweepRule() {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let sender = cluster(userCategory: nil)
+        RuleStore.approveSweep(sender, policy: .gentle, in: context)
+        #expect(override(sender.address, in: context) == SenderOverride(decision: .sweep))
+    }
+
+    @Test func anExistingSweepRuleKeepsTheFolderItWasApprovedWith() {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let sender = cluster()
+        RuleStore.set(.sweep, for: sender.address, in: context)
+        RuleStore.approveSweep(sender, policy: .gentle, in: context)
+        #expect(override(sender.address, in: context)?.customFolder == nil)
+    }
+
+    @Test func aFolderTheUserChoseIsNeverReplaced() {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let sender = cluster()
+        RuleStore.setCustomFolder("Clients/VIP", for: sender.address, in: context)
+        RuleStore.set(.keep, for: sender.address, in: context)
+        RuleStore.approveSweep(sender, policy: .gentle, in: context)
+        #expect(override(sender.address, in: context)?.customFolder == "Clients/VIP")
+    }
+
+    @Test(arguments: [CleanupPolicy.Disposition.archiveOnly, .trash])
+    func mailThatIsNotFiledPinsNoFolder(disposition: CleanupPolicy.Disposition) {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let sender = cluster()
+        var policy = CleanupPolicy.gentle
+        policy.disposition = disposition
+        RuleStore.approveSweep(sender, policy: policy, in: context)
+        #expect(override(sender.address, in: context)?.customFolder == nil, "a pin would turn archiving or binning into filing")
+        #expect(override(sender.address, in: context)?.disposition == nil)
+    }
+
+    @Test func aSweepItemPinsOnlyTheFolderItShowedAsANewSuggestion() {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let shown = cluster("shown@x.example"), elsewhere = cluster("elsewhere@x.example"), ruled = cluster("ruled@x.example")
+        RuleStore.approveSweep(shown, policy: .gentle, item: CleanupPlan.Item(cluster: shown), in: context)
+        RuleStore.approveSweep(elsewhere, policy: .gentle, item: CleanupPlan.Item(cluster: elsewhere, folder: "Newsletters"), in: context)
+        RuleStore.approveSweep(ruled, policy: .gentle, item: CleanupPlan.Item(cluster: ruled, isFromRule: true), in: context)
+        #expect(override(shown.address, in: context)?.customFolder == "Grokbox/Finance")
+        #expect(override(elsewhere.address, in: context)?.customFolder == nil)
+        #expect(override(ruled.address, in: context)?.customFolder == nil)
+    }
+
+    @Test func theSenderSheetNamesTheFolderApprovalWillUse() {
+        let sender = cluster()
+        #expect(CleanupPlan.folderAfterApproval(for: sender, override: nil, policy: .gentle) == "Grokbox/Finance")
+        #expect(CleanupPlan.folderAfterApproval(for: sender, override: SenderOverride(decision: .sweep), policy: .gentle)
+                == SenderCategory.newsletter.folderName, "a rule approved earlier keeps its folder")
+        #expect(CleanupPlan.folderAfterApproval(for: cluster(userCategory: nil), override: nil, policy: .gentle)
+                == SenderCategory.newsletter.folderName)
+    }
+}

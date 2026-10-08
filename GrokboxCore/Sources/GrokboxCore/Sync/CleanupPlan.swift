@@ -63,6 +63,22 @@ public struct CleanupPlan: Sendable {
         override?.customFolder ?? cluster.category.folderName
     }
 
+    /// The `Grokbox/<label>` folder that approving this sender keeps on its
+    /// rule, or nil. Only for a sender with no sweep rule yet and no custom
+    /// folder, whose mail is filed (not archived or binned), in one of the
+    /// user's categories: the one case where the user is shown that folder.
+    /// A sender that already has a sweep rule keeps the folder it has.
+    public static func folderToPin(for cluster: SenderCluster, override: SenderOverride?, policy: CleanupPolicy) -> String? {
+        guard override?.decision != .sweep, override?.customFolder == nil, let category = cluster.userCategory,
+              (override?.disposition ?? policy.disposition(for: cluster.category)) == .fileIntoFolders else { return nil }
+        return folder(for: category)
+    }
+
+    /// Where this sender's mail files once the user approves "always sweep".
+    public static func folderAfterApproval(for cluster: SenderCluster, override: SenderOverride?, policy: CleanupPolicy) -> String {
+        folderToPin(for: cluster, override: override, policy: policy) ?? approvedFolder(for: cluster, override: override)
+    }
+
     public var items: [Item]
 
     /// Legacy single label; kept so old actions can still be undone.

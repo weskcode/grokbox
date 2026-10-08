@@ -325,7 +325,7 @@ struct SendersView: View {
             TableColumn("") { a in
                 HStack(spacing: 6) {
                     Menu {
-                        Button("Always sweep") { RuleStore.set(.sweep, for: a.cluster.address, in: modelContext) }
+                        Button("Always sweep") { RuleStore.approveSweep(a.cluster, policy: state.policy, in: modelContext) }
                         Button("Always keep") { RuleStore.set(.keep, for: a.cluster.address, in: modelContext) }
                         Divider()
                         Section("Where this sender's mail goes") {

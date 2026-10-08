@@ -95,7 +95,7 @@ struct PhoneSendersView: View {
         .accessibilityLabel("\(p.displayName), \(p.messageCount) messages, \(p.category.label). \(filedAsSpoken(p))\(p.recommendation.label). \(p.recommendationReason)")
         .accessibilityIdentifier("senderRow")
         .swipeActions(edge: .trailing) {
-            Button { RuleStore.set(.sweep, for: p.address, in: modelContext) } label: { Label("Always sweep", systemImage: "wind") }.tint(.orange)
+            Button { RuleStore.approveSweep(p.cluster(taxonomy: taxonomy), policy: state.policy, in: modelContext) } label: { Label("Always sweep", systemImage: "wind") }.tint(.orange)
             Button { RuleStore.set(.keep, for: p.address, in: modelContext) } label: { Label("Keep", systemImage: "pin") }.tint(.blue)
         }
         .contextMenu {

@@ -81,10 +81,27 @@ public enum RuleStore {
     /// Every rule, whole — what the plan needs to honour per-sender overrides.
     public static func overrides(in context: ModelContext) -> [String: SenderOverride] {
         let rules = (try? context.fetch(FetchDescriptor<SenderRule>())) ?? []
-        return Dictionary(rules.map {
-            ($0.address, SenderOverride(decision: $0.decision, disposition: $0.disposition,
-                                        autoUnsubscribe: $0.autoUnsubscribeOverride, customFolder: $0.customFolder))
-        }, uniquingKeysWith: { a, _ in a })
+        return Dictionary(rules.map { ($0.address, SenderOverride($0)) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Records "always sweep" for a sender the user approved, from Sweep or
+    /// from Senders. A sender filed into one of the user's categories keeps
+    /// that `Grokbox/<label>` folder on its rule (`CleanupPlan.folderToPin`),
+    /// since an approved rule never takes a folder from a later model answer
+    /// (`CleanupPlan.approvedFolder`, ADR-0007).
+    ///
+    /// - Parameter item: the Sweep item the user approved, when there was one.
+    ///   Its folder is pinned only if the item showed it as a new suggestion
+    ///   filing into folders.
+    public static func approveSweep(_ cluster: SenderCluster, policy: CleanupPolicy, item: CleanupPlan.Item? = nil,
+                                    in context: ModelContext) {
+        let address = cluster.address
+        let descriptor = FetchDescriptor<SenderRule>(predicate: #Predicate { $0.address == address })
+        let existing = try? context.fetch(descriptor).first
+        var pin = CleanupPlan.folderToPin(for: cluster, override: existing.map(SenderOverride.init), policy: policy)
+        if let item, item.isFromRule || item.disposition != .fileIntoFolders || item.folder != pin { pin = nil }
+        set(.sweep, for: address, in: context)
+        if let pin { setCustomFolder(pin, for: address, in: context) }
     }
 
     /// Sets or clears the per-sender disposition without touching the
@@ -183,5 +200,10 @@ public struct SenderOverride: Sendable, Equatable {
         self.disposition = disposition
         self.autoUnsubscribe = autoUnsubscribe
         self.customFolder = customFolder
+    }
+
+    public init(_ rule: SenderRule) {
+        self.init(decision: rule.decision, disposition: rule.disposition,
+                  autoUnsubscribe: rule.autoUnsubscribeOverride, customFolder: rule.customFolder)
     }
 }

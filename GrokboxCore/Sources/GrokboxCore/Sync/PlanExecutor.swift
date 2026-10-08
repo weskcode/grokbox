@@ -104,15 +104,7 @@ public final class PlanExecutor {
         // very senders the user stopped.
         let recordRule = { (item: CleanupPlan.Item) in
             guard recordRules else { return }
-            let address = item.cluster.address
-            RuleStore.set(.sweep, for: address, in: self.modelContext)
-            // Approved rules never take a folder from the model later
-            // (`CleanupPlan.approvedFolder`), so the user-category folder the
-            // user just approved is kept on the rule itself.
-            if !item.isFromRule, item.disposition == .fileIntoFolders, let category = item.cluster.userCategory,
-               item.folder == CleanupPlan.folder(for: category) {
-                RuleStore.setCustomFolder(item.folder, for: address, in: self.modelContext)
-            }
+            RuleStore.approveSweep(item.cluster, policy: policy, item: item, in: self.modelContext)
         }
 
         phase = .connecting

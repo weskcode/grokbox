@@ -35,6 +35,11 @@ struct SenderMessagesSheet: View {
     }
 
     private var rule: RuleDecision? { rules.first?.decision }
+    private var cluster: SenderCluster { profile.cluster(taxonomy: state.categories.taxonomy) }
+    /// Where swept mail goes, or will go once the user picks "File automatically".
+    private var sweepFolder: String {
+        CleanupPlan.folderAfterApproval(for: cluster, override: rules.first.map(SenderOverride.init), policy: state.policy)
+    }
 
     /// Subject/summary only — the sender is already fixed by this sheet.
     /// A plain `TextField`, not `.searchable`: this view has no
@@ -97,7 +102,7 @@ struct SenderMessagesSheet: View {
                 Text("— \(profile.recommendation.label.lowercased())").font(.callout).foregroundStyle(.secondary)
             }
             Text(profile.recommendationReason).font(.callout)
-            Text("Type: \(profile.categoryEvidence.isEmpty ? profile.category.label : profile.categoryEvidence). Swept mail goes to \(profile.category.folderName).")
+            Text("Type: \(profile.categoryEvidence.isEmpty ? profile.category.label : profile.categoryEvidence). Swept mail goes to \(sweepFolder).")
                 .font(.caption).foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
@@ -108,10 +113,10 @@ struct SenderMessagesSheet: View {
                     .help(profile.supportsOneClickUnsubscribe ? "One-click (RFC 8058). Tells this sender to stop." : "Opens their unsubscribe page.")
                 }
                 Button(rule == .sweep ? "Filing automatically ✓" : "File automatically") {
-                    RuleStore.set(.sweep, for: profile.address, in: modelContext)
+                    RuleStore.approveSweep(cluster, policy: state.policy, in: modelContext)
                 }
                 .disabled(rule == .sweep)
-                .help("Future mail from this sender goes straight to \(profile.category.folderName).")
+                .help("Future mail from this sender goes straight to \(sweepFolder).")
                 Button(rule == .keep ? "Keeping ✓" : "Keep in inbox") {
                     RuleStore.set(.keep, for: profile.address, in: modelContext)
                 }

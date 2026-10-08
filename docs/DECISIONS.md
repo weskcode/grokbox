@@ -581,10 +581,14 @@ What a category does, fail-closed:
   the built-in category folder, and unattended maintenance builds its plan
   with no taxonomy. Without this, a model answer that arrives after approval
   would move the sender's mail to a new `Grokbox/<label>` folder the user never
-  saw. When the user approves a suggestion that files into `Grokbox/<label>`,
-  `PlanExecutor` stores that folder as the rule's custom folder, which also
-  fixes the rule's disposition at "file into folders". The rule then keeps
-  doing what was approved.
+  saw. When the user approves a sender that files into `Grokbox/<label>`,
+  from a Sweep suggestion or with "Always sweep" or "File automatically" in
+  Senders, `RuleStore.approveSweep` stores that folder as the rule's custom
+  folder, which also fixes the rule's disposition at "file into folders". The
+  rule then keeps doing what was approved. A sender that already had a sweep
+  rule, a folder the user chose, or mail that is archived or binned instead of
+  filed gets no pinned folder. A pinned folder stays on the rule if the
+  category is later renamed or deleted.
 - Nothing becomes automatic. A recommendation is advice, and ADR-0007 still
   holds: no sweep happens without a rule or a click from the user.
 
