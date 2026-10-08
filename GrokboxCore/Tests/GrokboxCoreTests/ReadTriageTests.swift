@@ -72,7 +72,8 @@ struct ReadTriageTests {
             }
             switch likelihood {
             case 0.10:
-                #expect(message.importance == .worthKnowing, "a needsYou the likelihood contradicts is lowered")
+                #expect(message.importance == .unsure, "a needsYou the likelihood contradicts fails closed to not sure")
+                #expect(message.briefRank == 1)
                 #expect(message.actionType == .none && !message.isQuick, "no action for a message that is not needsYou")
             case 0.40:
                 #expect(message.importance == .unsure)

@@ -26,17 +26,30 @@ public enum Triage {
     /// - Parameter fallback: what the model (or the heuristics) already said.
     ///   It decides when there is no likelihood, and it is the answer for the
     ///   "not action" band, except that a `needsYou` the likelihood now
-    ///   contradicts is lowered to `worthKnowing` rather than kept.
+    ///   contradicts becomes `unsure`: two answers that disagree are not
+    ///   enough to let `SweepGuard` stop holding the message.
     public static func importance(actionLikelihood: Double?, fallback: Importance, thresholds: TriageThresholds) -> Importance {
         guard let likelihood = actionLikelihood, !likelihood.isNaN else { return fallback }
         if likelihood >= thresholds.actionRequired { return .needsYou }
         if likelihood > thresholds.actionNotRequired { return .unsure }
-        return fallback == .needsYou ? .worthKnowing : fallback
+        return fallback == .needsYou ? .unsure : fallback
     }
 
     /// A model's 0...100 number as a 0...1 fraction, clamped.
     public static func fraction(fromPercent percent: Double) -> Double {
         guard !percent.isNaN else { return 0 }
         return min(max(percent, 0), 100) / 100
+    }
+
+    /// The one rule for every number a model is asked for as "0 to 100"
+    /// (action likelihood and category confidence, Apple's model and Ollama):
+    /// a value in 0...1 is already a fraction, a value above 1 is a percent.
+    /// Small models sometimes answer 0.8 or 1 when told "0 to 100", so a bare 1
+    /// reads as 100%, never 1%. For an action likelihood that errs toward
+    /// "needs you", which nothing sweeps. Negative values read as 0, values
+    /// above 100 as 1, and NaN as no answer.
+    public static func fraction(fromModelNumber value: Double) -> Double? {
+        guard !value.isNaN else { return nil }
+        return value <= 1 ? max(value, 0) : fraction(fromPercent: value)
     }
 }

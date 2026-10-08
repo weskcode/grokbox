@@ -34,11 +34,38 @@ struct TriageTests {
         #expect(triage(.nan, fallback: .needsYou) == .needsYou)
     }
 
-    @Test func theNotActionBandKeepsTheFallbackUnlessItClaimedNeedsYou() {
+    @Test func theNotActionBandKeepsTheFallbackButAContradictedNeedsYouBecomesUnsure() {
         #expect(triage(0.10, fallback: .noise) == .noise)
         #expect(triage(0.10, fallback: .worthKnowing) == .worthKnowing)
-        #expect(triage(0.10, fallback: .needsYou) == .worthKnowing, "a contradicted needsYou is lowered, not kept")
-        #expect(triage(0.20, fallback: .needsYou) == .worthKnowing)
+        #expect(triage(0.10, fallback: .needsYou) == .unsure, "a contradicted needsYou fails closed, not lowered to worth knowing")
+        #expect(triage(0.20, fallback: .needsYou) == .unsure)
+        #expect(triage(0.0, fallback: .needsYou) == .unsure)
+    }
+
+    @Test func aContradictedNeedsYouIsStillHeldBySweepGuard() {
+        let importance = triage(0.01, fallback: .needsYou)
+        let facts = [SweepGuard.MessageFacts(uid: 9, subject: "Please sign by Friday", isFlagged: false,
+                                             importance: importance, receivedAt: .distantPast)]
+        for policy in [CleanupPolicy.gentle, .thorough] {
+            #expect(SweepGuard.check(facts, policy: policy).allowed.isEmpty, "\(policy)")
+        }
+    }
+
+    @Test func aBareOneFromTheModelReadsAsCertainNotOnePercent() {
+        let likelihood = Triage.fraction(fromModelNumber: 1)
+        #expect(likelihood == 1)
+        #expect(triage(likelihood, fallback: .needsYou) == .needsYou)
+    }
+
+    @Test(arguments: [
+        (0.0, 0.0), (0.8, 0.8), (1.0, 1.0), (1.5, 0.015), (55, 0.55), (80, 0.8), (100, 1), (400, 1), (-3, 0), (-0.5, 0),
+    ])
+    func modelNumbersInZeroToOneAreFractionsAndAboveArePercents(value: Double, expected: Double) {
+        #expect(Triage.fraction(fromModelNumber: value) == expected)
+    }
+
+    @Test func aNotANumberModelNumberIsNoAnswer() {
+        #expect(Triage.fraction(fromModelNumber: .nan) == nil)
     }
 
     @Test func aHighLikelihoodRaisesAnythingToNeedsYou() {

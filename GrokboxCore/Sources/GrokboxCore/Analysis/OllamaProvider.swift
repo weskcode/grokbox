@@ -69,14 +69,8 @@ public struct OllamaProvider: TextModel {
             actionType: parsed.action.flatMap(ActionType.init(rawValue:)) ?? .none,
             dueHint: due.isEmpty || due.lowercased() == "none" || due.lowercased() == "null" ? nil : due,
             isQuick: parsed.quick ?? false,
-            actionLikelihood: parsed.actionLikelihood.map(Self.fraction(fromModelNumber:))
+            actionLikelihood: parsed.actionLikelihood.flatMap(Triage.fraction(fromModelNumber:))
         )
-    }
-
-    /// A model told "0 to 100" sometimes answers 0.8 meaning 80%. A value strictly
-    /// between 0 and 1 is read as already a fraction; 0 and 1 stay 0% and 1%.
-    static func fraction(fromModelNumber value: Double) -> Double {
-        value > 0 && value < 1 ? value : Triage.fraction(fromPercent: value)
     }
 
     public func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
@@ -98,7 +92,7 @@ public struct OllamaProvider: TextModel {
         let envelope = try JSONDecoder().decode(GenerateResponse.self, from: data)
         let parsed = try JSONDecoder().decode(ClassifyOutput.self, from: Data(envelope.response.utf8))
         return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(parsed.categoryKey),
-                              confidence: parsed.confidence.map(Self.fraction(fromModelNumber:)) ?? 0,
+                              confidence: parsed.confidence.flatMap(Triage.fraction(fromModelNumber:)) ?? 0,
                               reason: (parsed.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

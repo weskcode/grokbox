@@ -44,7 +44,7 @@ public struct FoundationModelsProvider: TextModel {
             actionType: generated.action.actionType,
             dueHint: due.isEmpty || due.lowercased() == "none" ? nil : due,
             isQuick: generated.quick,
-            actionLikelihood: Triage.fraction(fromPercent: Double(generated.actionLikelihood))
+            actionLikelihood: Triage.fraction(fromModelNumber: Double(generated.actionLikelihood))
         )
     }
 
@@ -69,7 +69,7 @@ public struct FoundationModelsProvider: TextModel {
             throw ModelError.generation(Self.describe(error))
         }
         return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(response.content.categoryKey),
-                              confidence: Triage.fraction(fromPercent: Double(response.content.confidence)),
+                              confidence: Triage.fraction(fromModelNumber: Double(response.content.confidence)) ?? 0,
                               reason: response.content.reason.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

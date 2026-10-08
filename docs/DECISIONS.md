@@ -581,7 +581,7 @@ likelihood, a whole number from 0 to 100 that Grokbox stores as 0 to 1.
 |---|---|
 | at or above `actionRequired` (0.55) | needs you |
 | above `actionNotRequired` (0.20), below `actionRequired` | not sure (`Importance.unsure`) |
-| at or below `actionNotRequired` (0.20) | not action: the model's own call, except that a needs-you call becomes worth knowing |
+| at or below `actionNotRequired` (0.20) | not action: the model's own call, except that a needs-you call becomes not sure |
 | none (heuristics, stubs, older answers) | the model's own call, unchanged |
 
 `.unsure` sits between worth knowing and needs you everywhere it matters.
@@ -612,9 +612,14 @@ calibrated probability. In one run on the developer's Mac the Apple on-device
 model answered 100 for both a bank-statement sender and an invoice request.
 That is one sample, not a measurement, but it shows the number ranks more than
 it measures. The defaults (0.55, 0.20, 0.60) are starting points, to be tuned
-on the demo corpus and then on real mail. The Ollama path accepts a value
-strictly between 0 and 1 as already a fraction, because small models sometimes
-ignore "0 to 100".
+on the demo corpus and then on real mail.
+
+Two rules keep a bad number from losing mail. A needs-you call that a low
+likelihood contradicts becomes not sure, not worth knowing, so `SweepGuard`
+still holds it. And `Triage.fraction(fromModelNumber:)` reads every model
+number the same way on both backends: a value from 0 to 1 is already a
+fraction, a value above 1 is a percent. Small models sometimes ignore "0 to
+100", so a bare 1 means 100%, never 1%.
 
 **Not done here.** A settings screen; any use of the taxonomy by the Jev
 fallback; reading message bodies to categorize; automatic sweeping based on a

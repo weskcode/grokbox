@@ -94,12 +94,20 @@ struct OllamaTriageTests {
     }
 
     @Test func modelNumbersAreReadAsPercentOrFraction() {
-        #expect(OllamaProvider.fraction(fromModelNumber: 80) == 0.8)
-        #expect(OllamaProvider.fraction(fromModelNumber: 0.8) == 0.8, "already a fraction")
-        #expect(OllamaProvider.fraction(fromModelNumber: 0) == 0)
-        #expect(OllamaProvider.fraction(fromModelNumber: 1) == 0.01)
-        #expect(OllamaProvider.fraction(fromModelNumber: 400) == 1)
-        #expect(OllamaProvider.fraction(fromModelNumber: -3) == 0)
+        #expect(Triage.fraction(fromModelNumber: 80) == 0.8)
+        #expect(Triage.fraction(fromModelNumber: 0.8) == 0.8, "already a fraction")
+        #expect(Triage.fraction(fromModelNumber: 0) == 0)
+        #expect(Triage.fraction(fromModelNumber: 1) == 1, "a bare 1 is a fraction: 100%, not 1%")
+        #expect(Triage.fraction(fromModelNumber: 400) == 1)
+        #expect(Triage.fraction(fromModelNumber: -3) == 0)
+    }
+
+    @Test func readTakesABareOneAsCertainAndAFractionAsIs() async throws {
+        for (reply, expected) in [("1", 1.0), ("0.8", 0.8), ("1.0", 1.0)] {
+            let (provider, server) = try await provider(replying: #"{"summary":"s","importance":"needsYou","reason":"r","actionLikelihood":"# + reply + "}")
+            defer { server.stop() }
+            #expect(try await provider.read(readRequest).actionLikelihood == expected, "reply \(reply)")
+        }
     }
 
     @Test func classifyReturnsKeyConfidenceAndReason() async throws {
