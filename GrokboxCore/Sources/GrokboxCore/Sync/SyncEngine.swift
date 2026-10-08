@@ -643,7 +643,7 @@ public final class SyncEngine {
     static let userCategoryAbstainEvidence = "Not sure which of your categories fits"
 
     static func userCategoryEvidence(for category: UserCategory, _ result: ClassifyResult) -> String {
-        let percent = Int((result.confidence * 100).rounded())
+        let percent = Int((TaxonomyDecision.clamped(result.confidence) * 100).rounded())
         let reason = String(result.reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         return "Matched “\(category.label)” (\(percent)%)" + (reason.isEmpty ? "" : ": \(reason)")
     }

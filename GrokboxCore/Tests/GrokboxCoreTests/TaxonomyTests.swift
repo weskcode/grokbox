@@ -250,6 +250,22 @@ struct TaxonomyDecisionTests {
         #expect(resolve("finance", .nan) == nil)
     }
 
+    @Test func anInfiniteConfidenceMeansNoCategory() {
+        #expect(resolve("finance", .infinity) == nil)
+        #expect(resolve("finance", -.infinity) == nil)
+    }
+
+    @MainActor @Test func aThirdPartyConfidenceAboveOneIsShownAsAHundredPercent() {
+        #expect(resolve("finance", 80)?.key == "finance", "still above the threshold")
+        let evidence = { (confidence: Double) in
+            SyncEngine.userCategoryEvidence(for: category(), ClassifyResult(categoryKey: "finance", confidence: confidence, reason: ""))
+        }
+        #expect(evidence(80) == "Matched “Finance” (100%)")
+        #expect(evidence(1e300) == "Matched “Finance” (100%)", "no Int overflow trap")
+        #expect(evidence(-2) == "Matched “Finance” (0%)")
+        #expect(TaxonomyDecision.clamped(.nan) == 0)
+    }
+
     @Test func anUnknownKeyMeansNoCategory() {
         #expect(resolve("travel", 0.99) == nil)
         #expect(resolve("Finance", 0.99) == nil, "matching is exact; providers normalise case first")

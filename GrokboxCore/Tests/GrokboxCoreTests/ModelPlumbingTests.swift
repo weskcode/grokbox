@@ -110,6 +110,29 @@ struct OllamaTriageTests {
         }
     }
 
+    @Test(arguments: [
+        (#""80""#, 0.8 as Double?), (#"" 80 ""#, 0.8), (#""80%""#, 0.8), (#""0.4""#, 0.4), ("80.0", 0.8),
+        (#""high""#, nil), ("true", nil), ("null", nil), (#"{"value":80}"#, nil), ("[80]", nil), (#""""#, nil),
+    ])
+    func readSurvivesALikelihoodInAnyShape(raw: String, expected: Double?) async throws {
+        let (provider, server) = try await provider(replying: #"{"summary":"Bob wants payment.","importance":"needsYou","reason":"r","actionLikelihood":"# + raw + "}")
+        defer { server.stop() }
+        let result = try await provider.read(readRequest)
+        #expect(result.summary == "Bob wants payment.", "the rest of the answer is kept")
+        #expect(result.importance == .needsYou)
+        #expect(result.actionLikelihood == expected, "\(raw)")
+    }
+
+    @Test(arguments: [(#""82""#, 0.82), (#""82%""#, 0.82), (#""high""#, 0.0), ("null", 0.0), ("false", 0.0)])
+    func classifySurvivesAConfidenceInAnyShape(raw: String, expected: Double) async throws {
+        let (provider, server) = try await provider(replying: #"{"categoryKey":"finance","confidence":"# + raw + #","reason":"bank"}"#)
+        defer { server.stop() }
+        let result = try await provider.classify(sender(), taxonomy: taxonomy)
+        #expect(result.categoryKey == "finance")
+        #expect(result.confidence == expected, "\(raw)")
+        #expect((TaxonomyDecision.resolve(result, in: taxonomy) != nil) == (expected >= 0.6), "no number, no category")
+    }
+
     @Test func classifyReturnsKeyConfidenceAndReason() async throws {
         let (provider, server) = try await provider(replying: #"{"categoryKey":" Finance ","confidence":82,"reason":"bank statements"}"#)
         defer { server.stop() }

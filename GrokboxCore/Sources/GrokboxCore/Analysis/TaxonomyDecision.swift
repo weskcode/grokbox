@@ -39,9 +39,17 @@ public enum TaxonomyDecision {
     public static func resolve(_ result: ClassifyResult, in taxonomy: CategoryTaxonomy) -> UserCategory? {
         guard let key = result.categoryKey, key != reviewKey,
               let category = taxonomy.category(for: key) else { return nil }
-        // Written so a NaN confidence fails the test instead of passing it.
-        guard result.confidence >= taxonomy.thresholds.categoryConfidence else { return nil }
+        // Written so a NaN confidence fails the test instead of passing it. An
+        // infinite one, from a third-party `TextModel`, fails too.
+        guard result.confidence.isFinite, result.confidence >= taxonomy.thresholds.categoryConfidence else { return nil }
         return category
+    }
+
+    /// A confidence for display, in 0...1. Third-party `TextModel`s are not
+    /// held to 0...1, and `Int(x * 100)` traps on a value too large for `Int`.
+    public static func clamped(_ confidence: Double) -> Double {
+        guard confidence.isFinite else { return 0 }
+        return min(max(confidence, 0), 1)
     }
 
     /// Models answer "Finance", " finance " or "key: finance" for `finance`. Keys

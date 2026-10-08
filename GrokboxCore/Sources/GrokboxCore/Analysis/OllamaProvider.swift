@@ -69,7 +69,7 @@ public struct OllamaProvider: TextModel {
             actionType: parsed.action.flatMap(ActionType.init(rawValue:)) ?? .none,
             dueHint: due.isEmpty || due.lowercased() == "none" || due.lowercased() == "null" ? nil : due,
             isQuick: parsed.quick ?? false,
-            actionLikelihood: parsed.actionLikelihood.flatMap(Triage.fraction(fromModelNumber:))
+            actionLikelihood: parsed.actionLikelihood?.value.flatMap(Triage.fraction(fromModelNumber:))
         )
     }
 
@@ -92,14 +92,35 @@ public struct OllamaProvider: TextModel {
         let envelope = try JSONDecoder().decode(GenerateResponse.self, from: data)
         let parsed = try JSONDecoder().decode(ClassifyOutput.self, from: Data(envelope.response.utf8))
         return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(parsed.categoryKey),
-                              confidence: parsed.confidence.flatMap(Triage.fraction(fromModelNumber:)) ?? 0,
+                              confidence: parsed.confidence?.value.flatMap(Triage.fraction(fromModelNumber:)) ?? 0,
                               reason: (parsed.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private struct ClassifyOutput: Decodable {
         var categoryKey: String?
-        var confidence: Double?
+        var confidence: LenientNumber?
         var reason: String?
+    }
+
+    /// A number a model was asked for. Small models sometimes answer "80" or
+    /// "high" instead of 80; a strict `Double` would fail the whole answer.
+    /// A number or a numeric string (with an optional trailing %) is read;
+    /// anything else is no answer.
+    struct LenientNumber: Decodable, Equatable {
+        var value: Double?
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let number = try? container.decode(Double.self) {
+                value = number
+            } else if let text = try? container.decode(String.self) {
+                var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasSuffix("%") { trimmed.removeLast() }
+                value = Double(trimmed.trimmingCharacters(in: .whitespaces))
+            } else {
+                value = nil
+            }
+        }
     }
 
     public func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult {
@@ -150,6 +171,6 @@ public struct OllamaProvider: TextModel {
         var action: String?
         var due: String?
         var quick: Bool?
-        var actionLikelihood: Double?
+        var actionLikelihood: LenientNumber?
     }
 }
