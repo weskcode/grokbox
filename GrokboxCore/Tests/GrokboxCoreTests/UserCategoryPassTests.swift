@@ -30,6 +30,30 @@ private actor ClassifyingModel: TextModel {
     }
 }
 
+/// Throws `CancellationError` for the listed senders, after running `onCancel`
+/// (which can cancel the pass's task, as Stop does). Answers Finance otherwise.
+private actor CancellingModel: TextModel {
+    nonisolated let name = "Cancelling stub"
+    let cancelling: Set<String>
+    private let onCancel: @MainActor @Sendable () -> Void
+    private(set) var asked: [String] = []
+    init(cancelling: Set<String>, onCancel: @escaping @MainActor @Sendable () -> Void = {}) {
+        self.cancelling = cancelling
+        self.onCancel = onCancel
+    }
+    func availability() async -> ModelAvailability { .available }
+    func read(_ request: ReadRequest) async throws -> ReadResult { ReadResult(summary: "", importance: .noise, reason: "") }
+    func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult { CategorizeResult(category: .unknown, reason: "") }
+    func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        asked.append(request.address)
+        if cancelling.contains(request.address) {
+            await onCancel()
+            throw CancellationError()
+        }
+        return ClassifyResult(categoryKey: "finance", confidence: 0.9, reason: "bank")
+    }
+}
+
 /// A model written before user categories: it inherits the "not supported" default.
 private actor LegacyModel: TextModel {
     nonisolated let name = "Legacy"
@@ -137,6 +161,34 @@ struct UserCategoryPassTests {
         let second = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy, now: soon)
         #expect(await model.asked.isEmpty, "the next IDLE-triggered read does not ask the failing sender again")
         #expect(second == SyncEngine.UserCategoryPass())
+    }
+
+    @Test func aStoppedPassRecordsNoFailureSoTheNextReadAsksAgain() async throws {
+        let f = try fixture()
+        final class Box { var task: Task<SyncEngine.UserCategoryPass, Never>? }
+        let box = Box()
+        let model = CancellingModel(cancelling: ["bank@x.example"], onCancel: { box.task?.cancel() })
+        box.task = Task { @MainActor in
+            await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
+        }
+        let pass = try #require(await box.task?.value)
+        #expect(pass.failed == 0, "Stop is not a model failure")
+        #expect(await model.asked == ["bank@x.example"], "nothing more is asked once stopped")
+        let bank = try #require(f.profiles["bank"])
+        #expect(!f.engine.isWaitingToRetryClassify(bank.key))
+
+        let next = await f.engine.classifyUserCategories(account: f.account, model: CancellingModel(cancelling: []), taxonomy: taxonomy)
+        #expect(next.filed == 5, "the next read pass sorts the stopped sender with the rest")
+        #expect(bank.userCategoryKey == "finance")
+    }
+
+    @Test func aCancelledCallInsideARunningPassIsNotAFailureEither() async throws {
+        let f = try fixture()
+        let model = CancellingModel(cancelling: ["bank@x.example"])
+        let pass = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
+        #expect(pass.failed == 0 && pass.filed == 4, "the pass went on to the other senders")
+        let bank = try #require(f.profiles["bank"])
+        #expect(!f.engine.isWaitingToRetryClassify(bank.key))
     }
 
     @Test func elevenFailingSendersDoNotStarveTheRest() async throws {

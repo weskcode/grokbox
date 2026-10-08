@@ -631,7 +631,13 @@ public final class SyncEngine {
                 displayName: profile.displayName, address: profile.address, sampleSubjects: profile.sampleSubjects,
                 messageCount: profile.messageCount, unreadRatio: profile.unreadRatio, hasUnsubscribeLink: profile.hasUnsubscribeLink
             )
-            guard let result = try? await model.classify(request, taxonomy: taxonomy) else {
+            let result: ClassifyResult
+            do {
+                result = try await model.classify(request, taxonomy: taxonomy)
+            } catch {
+                // Stopped is not failed: the sender stays eligible for the next
+                // pass, which is what the re-sort summary tells the user.
+                if error is CancellationError || Task.isCancelled { continue }
                 classifyRetryAfter[profile.key] = now.addingTimeInterval(Self.classifyRetryInterval)
                 pass.failed += 1
                 continue
