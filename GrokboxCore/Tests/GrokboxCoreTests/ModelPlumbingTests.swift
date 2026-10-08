@@ -113,6 +113,7 @@ struct OllamaTriageTests {
     @Test(arguments: [
         (#""80""#, 0.8 as Double?), (#"" 80 ""#, 0.8), (#""80%""#, 0.8), (#""0.4""#, 0.4), ("80.0", 0.8),
         (#""high""#, nil), ("true", nil), ("null", nil), (#"{"value":80}"#, nil), ("[80]", nil), (#""""#, nil),
+        (#""inf""#, nil), (#""infinity""#, nil), (#""-inf""#, nil), (#""nan""#, nil),
     ])
     func readSurvivesALikelihoodInAnyShape(raw: String, expected: Double?) async throws {
         let (provider, server) = try await provider(replying: #"{"summary":"Bob wants payment.","importance":"needsYou","reason":"r","actionLikelihood":"# + raw + "}")
@@ -123,7 +124,12 @@ struct OllamaTriageTests {
         #expect(result.actionLikelihood == expected, "\(raw)")
     }
 
-    @Test(arguments: [(#""82""#, 0.82), (#""82%""#, 0.82), (#""high""#, 0.0), ("null", 0.0), ("false", 0.0)])
+    @Test(arguments: [#""inf""#, #""infinity""#, #""-Infinity""#, #""nan""#])
+    func aLenientNumberThatIsNotFiniteIsNoAnswer(raw: String) throws {
+        #expect(try JSONDecoder().decode(OllamaProvider.LenientNumber.self, from: Data(raw.utf8)).value == nil)
+    }
+
+    @Test(arguments: [(#""82""#, 0.82), (#""82%""#, 0.82), (#""high""#, 0.0), ("null", 0.0), ("false", 0.0), (#""inf""#, 0.0), (#""Infinity""#, 0.0)])
     func classifySurvivesAConfidenceInAnyShape(raw: String, expected: Double) async throws {
         let (provider, server) = try await provider(replying: #"{"categoryKey":"finance","confidence":"# + raw + #","reason":"bank"}"#)
         defer { server.stop() }

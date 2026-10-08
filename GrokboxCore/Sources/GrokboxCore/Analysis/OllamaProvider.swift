@@ -104,22 +104,24 @@ public struct OllamaProvider: TextModel {
 
     /// A number a model was asked for. Small models sometimes answer "80" or
     /// "high" instead of 80; a strict `Double` would fail the whole answer.
-    /// A number or a numeric string (with an optional trailing %) is read;
-    /// anything else is no answer.
+    /// A finite number or numeric string (with an optional trailing %) is
+    /// read; anything else, "inf" and "nan" included, is no answer.
     struct LenientNumber: Decodable, Equatable {
         var value: Double?
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if let number = try? container.decode(Double.self) {
-                value = number
+            let number: Double?
+            if let decoded = try? container.decode(Double.self) {
+                number = decoded
             } else if let text = try? container.decode(String.self) {
                 var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.hasSuffix("%") { trimmed.removeLast() }
-                value = Double(trimmed.trimmingCharacters(in: .whitespaces))
+                number = Double(trimmed.trimmingCharacters(in: .whitespaces))
             } else {
-                value = nil
+                number = nil
             }
+            value = number.flatMap { $0.isFinite ? $0 : nil }
         }
     }
 
