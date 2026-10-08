@@ -84,6 +84,7 @@ struct PhoneCategoriesSections: View {
             Text("Your categories · \(editor.count) of \(editor.limit)")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
+                if editor.leftOutSavedCategories { Text(CategoryEditor.leftOutNote).accessibilityIdentifier("leftOutNote") }
                 if let deletionNote { Text(deletionNote).accessibilityIdentifier("deletionNote") }
                 Text("Each category becomes a folder named Grokbox/<name>. Up to \(editor.limit).")
                 Text(CategoryEditor.privacyNote)

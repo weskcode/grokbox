@@ -53,12 +53,40 @@ public struct CategoryTaxonomy: Codable, Sendable, Equatable {
     public static let empty = CategoryTaxonomy()
 
     /// Missing fields take their defaults, so data written by an older build
-    /// (or one with fields added since) still decodes. Unreadable categories
-    /// decode as none. Nothing here validates; `load` does.
+    /// (or one with fields added since) still decodes. A category that cannot
+    /// be read is left out and the rest are kept. Nothing here validates;
+    /// `load` does.
     public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(categories: (try? container.decodeIfPresent([UserCategory].self, forKey: .categories)) ?? [],
-                  thresholds: (try? container.decodeIfPresent(TriageThresholds.self, forKey: .thresholds)) ?? .standard)
+        let stored = try Stored(from: decoder)
+        self.init(categories: stored.categories.compactMap(\.self), thresholds: stored.thresholds ?? .standard)
+    }
+
+    /// The stored shape, read field by field and category by category, so
+    /// `load` can tell when something was left out.
+    struct Stored: Decodable {
+        /// One entry per stored category; nil where it could not be read.
+        var categories: [UserCategory?]
+        /// True when `categories` held something other than a list.
+        var categoriesUnreadable: Bool
+        var thresholds: TriageThresholds?
+
+        private struct Entry: Decodable {
+            var category: UserCategory?
+            init(from decoder: any Decoder) throws { category = try? UserCategory(from: decoder) }
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            if container.contains(.categories), (try? container.decodeNil(forKey: .categories)) != true {
+                let entries = try? container.decode([Entry].self, forKey: .categories)
+                categories = entries?.map(\.category) ?? []
+                categoriesUnreadable = entries == nil
+            } else {
+                categories = []
+                categoriesUnreadable = false
+            }
+            thresholds = try? container.decodeIfPresent(TriageThresholds.self, forKey: .thresholds)
+        }
     }
 
     public var isEmpty: Bool { categories.isEmpty }

@@ -29,6 +29,29 @@ struct CategoryEditorTests {
         #expect(CategoryEditor(defaults: store).categories == [saved], "a new editor reads it back")
     }
 
+    @Test func aSavedCategoryThatNoLongerPassesIsLeftOutAndTheNextSaveKeepsTheRest() throws {
+        let store = defaults()
+        let stored = #"{"categories":[{"key":"finance","label":"Finance","description":"Banks."},{"key":"swept","label":"Swept","description":"Old."}]}"#
+        store.set(Data(stored.utf8), forKey: "grokbox.categoryTaxonomy")
+        let editor = CategoryEditor(defaults: store)
+        #expect(editor.categories.map(\.label) == ["Finance"])
+        #expect(editor.leftOutSavedCategories)
+        #expect(editor.starters.isEmpty, "a person who has categories is not offered starters")
+
+        #expect(editor.commit(draft("Kids", "School and clubs")) == nil)
+        #expect(CategoryTaxonomy.load(from: store).categories.map(\.label) == ["Finance", "Kids"], "the save keeps the categories that loaded")
+        editor.reload()
+        #expect(!editor.leftOutSavedCategories, "nothing is left out of what is stored now")
+    }
+
+    @Test func nothingIsReportedWhenEverythingLoads() {
+        let store = defaults()
+        let editor = CategoryEditor(defaults: store)
+        #expect(!editor.leftOutSavedCategories)
+        #expect(editor.commit(draft("Kids", "School and clubs")) == nil)
+        #expect(!CategoryEditor(defaults: store).leftOutSavedCategories)
+    }
+
     @Test func aNewKeyNeverClashesAndNeverChangesAfterARename() throws {
         let editor = CategoryEditor(defaults: defaults())
         #expect(editor.commit(draft("Home & Garden")) == nil)

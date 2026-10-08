@@ -128,6 +128,8 @@ final class AppState {
         categories.onChange = { [weak self] affectsRecommendations in
             if affectsRecommendations { self?.refreshRecommendationsAfterCategoryChange() }
         }
+        // Advice saved under a category that no longer loads would still name it.
+        if categories.leftOutSavedCategories { refreshRecommendationsAfterCategoryChange() }
         #if os(macOS)
         observeLockTriggers()
         #endif

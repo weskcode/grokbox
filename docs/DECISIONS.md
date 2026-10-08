@@ -544,9 +544,13 @@ to 12 of them plus the three thresholds below, is validated by
 `CategoryTaxonomy.validate()`, and is stored as JSON in `UserDefaults` under
 `grokbox.categoryTaxonomy`. It is empty by default, and an empty taxonomy
 changes nothing. `load` validates what it reads, because the stored JSON can be
-edited by hand or written by another build: data `save` would refuse loads as
-the categories with the standard thresholds, else the thresholds alone, else
-empty. Loading never rewrites the stored data.
+edited by hand or written by another build, or by an earlier build with looser
+rules. Each category is checked on its own: one that cannot be read or would
+not pass, and a later one reusing a key or name, is left out and the rest
+load. Thresholds that would not pass load as the standard ones. When a category
+was left out, the Categories settings say so in one line, and the app redoes
+sender recommendations so none still names it. Loading never rewrites the
+stored data; the next save stores what loaded.
 
 The local model (Apple's, or Ollama) is shown each category's key, description
 and examples plus the reserved key `__review__`, and answers with one key and a

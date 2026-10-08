@@ -19,6 +19,9 @@ public final class CategoryEditor {
     public private(set) var skippedStarters: Set<String> = []
     /// True when this editor opened with no categories, so the starters are on offer.
     public private(set) var offersStarters: Bool
+    /// True when the last load left saved categories out because they could
+    /// not be read or used (`CategoryTaxonomy.loadReporting`).
+    public private(set) var leftOutSavedCategories: Bool
 
     /// Where "Sort my senders again" stands. Not stored.
     public internal(set) var resortState: ResortState = .idle
@@ -32,9 +35,10 @@ public final class CategoryEditor {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let loaded = CategoryTaxonomy.load(from: defaults)
-        taxonomy = loaded
-        offersStarters = loaded.isEmpty
+        let loaded = CategoryTaxonomy.loadReporting(from: defaults)
+        taxonomy = loaded.taxonomy
+        offersStarters = loaded.taxonomy.isEmpty
+        leftOutSavedCategories = loaded.leftOutCategories
     }
 
     // MARK: - Reading
@@ -52,7 +56,9 @@ public final class CategoryEditor {
     }
 
     public func reload() {
-        taxonomy = CategoryTaxonomy.load(from: defaults)
+        let loaded = CategoryTaxonomy.loadReporting(from: defaults)
+        taxonomy = loaded.taxonomy
+        leftOutSavedCategories = loaded.leftOutCategories
     }
 
     // MARK: - Sensitivity
@@ -146,6 +152,7 @@ public final class CategoryEditor {
         taxonomy = .empty
         offersStarters = true
         skippedStarters = []
+        leftOutSavedCategories = false
     }
 
     private func persist(_ next: CategoryTaxonomy) -> CategoryProblem? {
@@ -213,6 +220,9 @@ public final class CategoryEditor {
         "device"
         #endif
     }
+
+    /// Shown under the categories when `leftOutSavedCategories` is true.
+    public static let leftOutNote = "Grokbox couldn't use some saved categories, so they're left out. Add them again if you need them."
 
     public static var privacyNote: String {
         "Your categories stay on this \(deviceNoun) and in its backups, like the rest of Grokbox's data. The on-device model sorts your senders; the Jev fallback, if you turned it on, never sees them."

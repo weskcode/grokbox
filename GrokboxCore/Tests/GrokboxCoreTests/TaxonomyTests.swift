@@ -172,16 +172,87 @@ struct TaxonomyPersistenceTests {
     @Test func invalidCategoriesAreDroppedAndValidThresholdsKept() throws {
         let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
         let thresholds = #"{"actionRequired":0.7,"actionNotRequired":0.3,"categoryConfidence":0.5}"#
-        for categories in [
-            #"[{"key":"People!","label":"People","description":"d"}]"#,
-            "[" + financeJSON + "," + financeJSON + "]",
-            #"[{"key":"x","label":"","description":"d"}]"#,
+        for (categories, kept) in [
+            (#"[{"key":"People!","label":"People","description":"d"}]"#, [String]()),
+            ("[" + financeJSON + "," + financeJSON + "]", ["finance"]),
+            (#"[{"key":"x","label":"","description":"d"}]"#, []),
         ] {
             store(#"{"categories":"# + categories + #","thresholds":"# + thresholds + "}", in: defaults)
             let loaded = CategoryTaxonomy.load(from: defaults)
-            #expect(loaded.categories.isEmpty, "\(categories)")
+            #expect(loaded.categories.map(\.key) == kept, "\(categories)")
             #expect(loaded.thresholds == TriageThresholds(actionRequired: 0.7, actionNotRequired: 0.3, categoryConfidence: 0.5))
         }
+    }
+
+    private func entry(_ key: String, _ label: String) -> String {
+        #"{"key":""# + key + #"","label":""# + label + #"","description":"d"}"#
+    }
+
+    @Test func oneBadCategoryCostsOnlyItself() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let list = [financeJSON, entry("swept", "Swept"), #"{"key":5,"label":"Five"}"#, entry("dot", "."), "42", entry("kids", "Kids")]
+        store(#"{"categories":["# + list.joined(separator: ",") + #"],"thresholds":{"actionRequired":0.7,"actionNotRequired":0.3,"categoryConfidence":0.5}}"#,
+              in: defaults)
+        let loaded = CategoryTaxonomy.loadReporting(from: defaults)
+        #expect(loaded.taxonomy.categories.map(\.key) == ["finance", "kids"], "valid ones kept, in order")
+        #expect(loaded.taxonomy.categories.first?.fileOutOfInbox == true)
+        #expect(loaded.taxonomy.thresholds == TriageThresholds(actionRequired: 0.7, actionNotRequired: 0.3, categoryConfidence: 0.5))
+        #expect(loaded.leftOutCategories)
+    }
+
+    @Test func aLaterDuplicateKeyOrNameIsLeftOutAndTheFirstKept() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let list = [financeJSON, entry("finance", "Money"), entry("money", "FINANCE"), entry("kids", "Kids")]
+        store(#"{"categories":["# + list.joined(separator: ",") + "]}", in: defaults)
+        let loaded = CategoryTaxonomy.loadReporting(from: defaults)
+        #expect(loaded.taxonomy.categories.map(\.label) == ["Finance", "Kids"])
+        #expect(loaded.leftOutCategories)
+    }
+
+    @Test func onlyTheFirstTwelveValidCategoriesAreKept() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let list = (1...14).map { entry("c\($0)", "Category \($0)") }
+        store(#"{"categories":["# + list.joined(separator: ",") + "]}", in: defaults)
+        let loaded = CategoryTaxonomy.loadReporting(from: defaults)
+        #expect(loaded.taxonomy.categories.map(\.key) == (1...12).map { "c\($0)" })
+        #expect(loaded.leftOutCategories)
+    }
+
+    @Test func whenEveryCategoryIsBadNoneLoadAndTheLossIsReported() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        store(#"{"categories":["# + entry("swept", "Swept") + "," + entry("BAD", "Bad") + #"],"thresholds":{"actionRequired":0.7,"actionNotRequired":0.3,"categoryConfidence":0.5}}"#,
+              in: defaults)
+        let loaded = CategoryTaxonomy.loadReporting(from: defaults)
+        #expect(loaded.taxonomy.categories.isEmpty)
+        #expect(loaded.taxonomy.thresholds.actionRequired == 0.7, "the thresholds still load")
+        #expect(loaded.leftOutCategories)
+    }
+
+    @Test func validDataLoadsWholeWithNothingReported() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let saved = CategoryTaxonomy(categories: [category(), category("kids", label: "Kids", description: "School.", fileOutOfInbox: false)])
+        try CategoryTaxonomy.save(saved, to: defaults)
+        #expect(CategoryTaxonomy.loadReporting(from: defaults) == CategoryTaxonomy.Loaded(taxonomy: saved, leftOutCategories: false))
+        defaults.removeObject(forKey: "grokbox.categoryTaxonomy")
+        #expect(CategoryTaxonomy.loadReporting(from: defaults) == CategoryTaxonomy.Loaded(taxonomy: .empty, leftOutCategories: false))
+        store(#"{"categories":[],"thresholds":{"actionRequired":0,"actionNotRequired":0}}"#, in: defaults)
+        #expect(CategoryTaxonomy.loadReporting(from: defaults).leftOutCategories == false, "bad thresholds are not lost categories")
+    }
+
+    @Test func storedDataThatIsNotReadableAtAllIsReported() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        for json in ["not json", #"{"categories":"finance"}"#] {
+            store(json, in: defaults)
+            #expect(CategoryTaxonomy.loadReporting(from: defaults) == CategoryTaxonomy.Loaded(taxonomy: .empty, leftOutCategories: true), "\(json)")
+        }
+    }
+
+    @Test func loadingWithACategoryLeftOutNeverRewritesIt() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        let stored = #"{"categories":["# + financeJSON + "," + entry("swept", "Swept") + "]}"
+        store(stored, in: defaults)
+        _ = CategoryTaxonomy.loadReporting(from: defaults)
+        #expect(defaults.data(forKey: "grokbox.categoryTaxonomy") == Data(stored.utf8))
     }
 
     @Test func nothingValidLoadsAsEmpty() throws {
