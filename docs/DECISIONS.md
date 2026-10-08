@@ -533,7 +533,7 @@ recommended automation tool; exporting anything beyond what
 
 **Status:** accepted. Settings edits the categories and the three "how sure" words; the Brief lists Not sure rows; Senders shows "Filed as"; Sweep titles a group with the category name. Mac and phone.
 
-Two changes, both made on this Mac and both inspired by the triage design of
+Two changes, both computed on the device (Mac or iPhone) and both inspired by the triage design of
 [jev-mail](https://github.com/vynnlee/jev-mail) (MIT). Grokbox is GPL-3.0 and
 copies none of its code; only the decision table is borrowed.
 
@@ -543,7 +543,10 @@ up to five examples, and a `fileOutOfInbox` flag. A `CategoryTaxonomy` holds up
 to 12 of them plus the three thresholds below, is validated by
 `CategoryTaxonomy.validate()`, and is stored as JSON in `UserDefaults` under
 `grokbox.categoryTaxonomy`. It is empty by default, and an empty taxonomy
-changes nothing.
+changes nothing. `load` validates what it reads, because the stored JSON can be
+edited by hand or written by another build: data `save` would refuse loads as
+the categories with the standard thresholds, else the thresholds alone, else
+empty. Loading never rewrites the stored data.
 
 The local model (Apple's, or Ollama) is shown each category's key, description
 and examples plus the reserved key `__review__`, and answers with one key and a
@@ -632,16 +635,18 @@ number the same way on both backends: a value from 0 to 1 is already a
 fraction, a value above 1 is a percent. Small models sometimes ignore "0 to
 100", so a bare 1 means 100%, never 1%.
 
-**Not done here.** A settings screen; any use of the taxonomy by the Jev
-fallback; reading message bodies to categorize; automatic sweeping based on a
-category; tuning the thresholds; a rules-based `classify` for the demo reader.
-A category can also only be assigned during a read pass, so a sender is not
-sorted until there is mail to read, unless the caller runs
-`SyncEngine.classifyIntoUserCategories` itself.
+A sender is assigned a category during a read pass, or when the user presses
+"Sort my senders again". If the model call fails for a sender, that sender is
+not asked again for 30 minutes, held in memory only, so the largest failing
+senders cannot fill every pass and keep the rest unsorted.
 
-The Brief screens list needs-you and worth-knowing messages only, so until they
-gain a "Not sure" section an unsure message is in the inbox, held by the sweep
-guard, and absent from the Brief. That section has to ship with, or before,
-this engine change.
+**Shipped with this decision.** Settings on both apps edits the categories and
+the three "how sure" words. Both Brief screens have a "Not sure" section, so an
+unsure message is never in the inbox without being shown. The demo reader has
+a rules-based `classify`, so the demo mailbox sorts without a model.
+
+**Not done here.** Any use of the taxonomy by the Jev fallback; reading message
+bodies to categorize; automatic sweeping based on a category; tuning the
+thresholds.
 
 ---

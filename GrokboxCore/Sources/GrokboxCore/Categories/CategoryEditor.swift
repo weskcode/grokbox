@@ -215,6 +215,6 @@ public final class CategoryEditor {
     }
 
     public static var privacyNote: String {
-        "Your categories stay on this \(deviceNoun). The on-device model sorts your senders; the Jev fallback, if you turned it on, never sees them."
+        "Your categories stay on this \(deviceNoun) and in its backups, like the rest of Grokbox's data. The on-device model sorts your senders; the Jev fallback, if you turned it on, never sees them."
     }
 }

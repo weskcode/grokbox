@@ -233,6 +233,7 @@ struct CategoryEditorTests {
     @Test func thePrivacyNoteSaysWhatIsTrue() {
         let note = CategoryEditor.privacyNote
         #expect(note.hasPrefix("Your categories stay on this "))
+        #expect(note.contains(" and in its backups, like the rest of Grokbox's data. "), "backups include UserDefaults")
         #expect(note.hasSuffix("The on-device model sorts your senders; the Jev fallback, if you turned it on, never sees them."))
         #expect(!note.localizedCaseInsensitiveContains("nothing is sent"))
     }

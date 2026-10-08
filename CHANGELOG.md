@@ -13,15 +13,18 @@ All notable changes to Grokbox are recorded here. The format follows
   on-device model files each sender into one of them or says it is not sure,
   from the sender and a few subjects only. Your categories stay on this
   device and the Jev fallback never sees them. Nothing is swept without your
-  approval. Three menus in words ("Only a little sure", "Fairly sure", "Very
-  sure") set how sure the model has to be, and "Sort my senders again" asks it
-  again for every sender. Senders shows "Filed as Finance (82%)", and on the
+  approval: senders in a category you keep in the inbox are not suggested in
+  Sweep, and a sender you approved keeps filing into the folder you approved.
+  Three menus in words ("Only a little sure", "Fairly sure", "Very sure") set
+  how sure the model has to be, and "Sort my senders again" asks it again for
+  every sender. Senders shows "Filed as Finance (82%)", and on the
   Mac a strip with Not sure first. Sweep titles a group with your category
   name. Phone and Mac. See ADR-0025.
 - A "Not sure" section in the Brief, under Now and Then and above Worth
-  knowing. The model rates how clearly a message asks something of you, and a
-  middle score marks the message "Not sure" instead of guessing. Each row says
-  why, and has "Needs me" (counts it as needing you, so it joins Now or Then)
+  knowing. The model rates how clearly a message asks something of you. A
+  middle score, or a low one that contradicts its own "needs you", marks the
+  message "Not sure" instead of guessing. Each row says why, and has "Needs
+  me" (counts it as needing you, so it joins Now or Then)
   and "Not for me" (moves it to Worth knowing; it is never hidden), with Undo.
   Not sure messages take no Now slot. Sweep holds them back like ones that
   need you and says how many.

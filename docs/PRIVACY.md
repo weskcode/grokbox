@@ -39,9 +39,10 @@ In the app's sandboxed container (`~/Library/Containers/com.wesleykeetch.grokbox
 - **Contacted addresses**: addresses you have sent to, learned from your Sent
   folder.
 - **Rules and the action log**: your decisions and what Grokbox did with them.
-- **Your own categories**: names, descriptions, examples and thresholds, in this
-  Mac's `UserDefaults` only. They add no outbound destination, and the Jev
-  fallback never receives them (ADR-0025).
+- **Your own categories**: names, descriptions, examples and thresholds, in the
+  app's `UserDefaults` on this device (Mac or iPhone). Device backups include
+  them, as they include the rest of the app's data. They add no outbound
+  destination, and the Jev fallback never receives them (ADR-0025).
 
 In the macOS Keychain: your mail passwords, under service
 `com.wesleykeetch.grokbox.imap` — and, only if you set one up, your Jev API
