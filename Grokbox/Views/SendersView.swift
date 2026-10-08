@@ -43,10 +43,12 @@ struct SendersView: View {
         Dictionary(profiles.map { ($0.address, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    private var visible: [SenderAssessment] {
-        assessments.filter { assessment in
+    /// `byAddress` is passed in so it is built once per render, not once per sender.
+    private func visible(_ byAddress: [String: SenderProfile]) -> [SenderAssessment] {
+        let taxonomy = self.taxonomy
+        return assessments.filter { assessment in
             if let verdictFilter, assessment.verdict != verdictFilter { return false }
-            if let categoryFilter, let profile = profileByAddress[assessment.cluster.address],
+            if let categoryFilter, let profile = byAddress[assessment.cluster.address],
                !categoryFilter.matches(profile, taxonomy: taxonomy) { return false }
             guard !searchText.isEmpty else { return true }
             return assessment.cluster.address.localizedCaseInsensitiveContains(searchText)
@@ -67,7 +69,7 @@ struct SendersView: View {
                 Divider()
                 categoryStrip
                 Divider()
-                table
+                table(profileByAddress)
             }
         }
         .navigationTitle(account.displayName)
@@ -232,8 +234,8 @@ struct SendersView: View {
         }
     }
 
-    private var table: some View {
-        Table(visible, sortOrder: $sortOrder) {
+    private func table(_ profileByAddress: [String: SenderProfile]) -> some View {
+        Table(visible(profileByAddress), sortOrder: $sortOrder) {
             TableColumn("Sender", value: \.cluster.displayName) { a in
                 Button {
                     drillDown = profileByAddress[a.cluster.address]
