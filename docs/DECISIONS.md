@@ -649,7 +649,11 @@ and NaN are no answer.
 A sender is assigned a category during a read pass, or when the user presses
 "Sort my senders again". If the model call fails for a sender, that sender is
 not asked again for 30 minutes, held in memory only, so the largest failing
-senders cannot fill every pass and keep the rest unsorted.
+senders cannot fill every pass and keep the rest unsorted. A call cut short by
+Stop is not a failure. When "Sort my senders again" ends, failed or stopped,
+every sender the model gave no new answer keeps the answer it had before, so a
+sender in a keep-in-inbox category does not turn up in Sweep meanwhile. An
+answer written during the sort is never replaced by an older one.
 
 **Shipped with this decision.** Settings on both apps edits the categories and
 the three "how sure" words. Both Brief screens have a "Not sure" section, so an

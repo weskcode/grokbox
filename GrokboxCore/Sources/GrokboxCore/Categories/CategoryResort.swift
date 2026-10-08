@@ -33,7 +33,10 @@ extension CategoryEditor {
     /// If the model is unavailable, or answers for no sender at all, the earlier
     /// answers are put back and the state is `.failed`: a model that cannot answer must
     /// not leave every sender unsorted. A sender whose call fails is skipped for the
-    /// rest of the run, so the others still get sorted. Moves no mail.
+    /// rest of the run, so the others still get sorted. Any sender left without a new
+    /// answer, because its call failed or the run was stopped, gets its earlier
+    /// answer back, so a sender kept in the inbox by its category is not suggested
+    /// for Sweep meanwhile. Moves no mail.
     public func sortAgain(accounts: [MailAccount], model: (any TextModel)?, engine: SyncEngine, in context: ModelContext) async {
         guard !resortState.isRunning else { return }
         let taxonomy = self.taxonomy
@@ -79,27 +82,29 @@ extension CategoryEditor {
             if Task.isCancelled { break }
         }
 
-        if answered == 0, total > 0 {
-            for account in accounts {
-                for profile in SenderProfileBuilder.profiles(for: account, in: context) {
-                    guard let was = before[profile.key] else { continue }
-                    if was.key != nil || was.evidence != nil {
-                        let category = taxonomy.category(for: was.key)
-                        SenderProfileBuilder.setUserCategory(category, evidence: was.evidence ?? "", on: profile, taxonomy: taxonomy)
-                        // A stale key has no category to pass; keep it as it was.
-                        profile.userCategoryKey = was.key
-                        profile.userCategoryEvidence = was.evidence
-                    }
-                }
+        // Only a sender with no answer now is restored, so an answer written
+        // during the run is never replaced by an older one.
+        var kept: Set<String> = []
+        for account in accounts {
+            for profile in SenderProfileBuilder.profiles(for: account, in: context)
+            where profile.userCategoryKey == nil && profile.userCategoryEvidence == nil {
+                guard let was = before[profile.key], was.key != nil || was.evidence != nil else { continue }
+                let category = taxonomy.category(for: was.key)
+                SenderProfileBuilder.setUserCategory(category, evidence: was.evidence ?? "", on: profile, taxonomy: taxonomy)
+                // A stale key has no category to pass; keep it as it was.
+                profile.userCategoryKey = was.key
+                profile.userCategoryEvidence = was.evidence
+                kept.insert(profile.key)
             }
-            try? context.save()
+        }
+        try? context.save()
+
+        if answered == 0, total > 0 {
             resortState = Task.isCancelled ? .finished(summary: Self.resortStoppedSummary) : .failed(message: Self.resortFailureMessage)
             return
         }
-
-        try? context.save()
         resortState = .finished(summary: Self.summary(accounts: accounts, taxonomy: taxonomy, context: context,
-                                                      stopped: Task.isCancelled, stalled: stalled))
+                                                      stopped: Task.isCancelled, stalled: stalled, kept: kept))
     }
 
     public func dismissResort() { resortState = .idle }
@@ -113,16 +118,20 @@ extension CategoryEditor {
         }.count
     }
 
-    private static func summary(accounts: [MailAccount], taxonomy: CategoryTaxonomy, context: ModelContext, stopped: Bool, stalled: Bool) -> String {
+    private static func summary(accounts: [MailAccount], taxonomy: CategoryTaxonomy, context: ModelContext, stopped: Bool, stalled: Bool,
+                                kept: Set<String>) -> String {
         var filed = 0, unsure = 0, waiting = 0
         for account in accounts {
-            for profile in SenderProfileBuilder.profiles(for: account, in: context) {
+            for profile in SenderProfileBuilder.profiles(for: account, in: context) where !kept.contains(profile.key) {
                 if taxonomy.category(for: profile.userCategoryKey) != nil { filed += 1 }
                 else if profile.isUnsureWhichCategory(taxonomy: taxonomy) { unsure += 1 }
                 else { waiting += 1 }
             }
         }
         var text = "Sorted \(filed) sender\(filed == 1 ? "" : "s") into your categories. \(unsure) \(unsure == 1 ? "is" : "are") not sure which category."
+        if !kept.isEmpty {
+            text += " \(kept.count) kept \(kept.count == 1 ? "its" : "their") earlier answer because the model gave no new one."
+        }
         if waiting > 0 {
             text += stopped ? " Stopped early; \(waiting) will be sorted the next time Grokbox reads."
                 : stalled ? " The model stopped answering; \(waiting) will be sorted the next time Grokbox reads."

@@ -62,6 +62,20 @@ private actor FlakyResortModel: TextModel {
     }
 }
 
+/// Answers each question with `answer`, which runs on the main actor so it
+/// can change the store or cancel the sort, as a read pass or Stop would.
+private actor HookModel: TextModel {
+    nonisolated let name = "Hook stub"
+    private let answer: @MainActor @Sendable (String) throws -> ClassifyResult
+    init(_ answer: @escaping @MainActor @Sendable (String) throws -> ClassifyResult) { self.answer = answer }
+    func availability() async -> ModelAvailability { .available }
+    func read(_ request: ReadRequest) async throws -> ReadResult { ReadResult(summary: "", importance: .noise, reason: "") }
+    func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult { CategorizeResult(category: .unknown, reason: "") }
+    func classify(_ request: CategorizeRequest, taxonomy: CategoryTaxonomy) async throws -> ClassifyResult {
+        try await answer(request.address)
+    }
+}
+
 @MainActor
 @Suite(.serialized)
 struct CategoryResortTests {
@@ -151,6 +165,75 @@ struct CategoryResortTests {
         #expect((11..<16).allSatisfy { profile(f, $0).userCategoryKey == "finance" }, "the senders after the failing ones were sorted")
         #expect(await model.asked.count == 16, "each sender asked once")
         #expect(summary == "Sorted 5 senders into your categories. 0 are not sure which category. The model couldn't answer for 11; Grokbox will try again later.")
+    }
+
+    @Test func aSenderWhoseCallFailsKeepsItsEarlierAnswerWhenOthersAnswered() async throws {
+        let f = try fixture(senders: 4)
+        f.editor.commit(CategoryDraft(label: "Family", description: "Relatives", fileOutOfInbox: false))
+        profile(f, 0).userCategoryKey = "family"
+        profile(f, 0).userCategoryEvidence = "Matched “Family” (90%): kept"
+        profile(f, 1).userCategoryKey = "finance"
+        profile(f, 1).userCategoryEvidence = "Matched “Finance” (70%): old"
+        try f.context.save()
+        let model = FlakyResortModel(failing: ["s0@x.example", "s2@x.example"])
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+
+        #expect(profile(f, 0).userCategoryKey == "family")
+        #expect(profile(f, 0).userCategoryEvidence == "Matched “Family” (90%): kept")
+        #expect(profile(f, 0).recommendation == .keep, "the recommendation went back with the answer")
+        #expect(profile(f, 1).userCategoryEvidence == "Matched “Finance” (90%): bank", "an answered sender takes the new answer")
+        #expect(profile(f, 2).userCategoryKey == nil && profile(f, 2).userCategoryEvidence == nil, "never answered stays unanswered")
+
+        var cluster = profile(f, 0).cluster(taxonomy: f.editor.taxonomy)
+        cluster.uids = [1, 2]
+        let plan = CleanupPlan.suggested(from: [SenderAssessment(cluster: cluster, verdict: .bulk, score: 10, reasons: [])], policy: .gentle)
+        #expect(plan.items.isEmpty, "a sender kept in the inbox by its category is still not suggested for Sweep")
+
+        guard case .finished(let summary) = f.editor.resortState else { Issue.record("not finished: \(f.editor.resortState)"); return }
+        #expect(summary == "Sorted 2 senders into your categories. 0 are not sure which category. 1 kept its earlier answer because the model gave no new one. The model couldn't answer for 1; Grokbox will try again later.")
+    }
+
+    @Test func stoppingAfterSomeAnswersPutsTheOldAnswersBackForTheRest() async throws {
+        let f = try fixture(senders: 3)
+        for n in 0..<3 {
+            profile(f, n).userCategoryKey = "finance"
+            profile(f, n).userCategoryEvidence = "Matched “Finance” (8\(n)%): old"
+        }
+        try f.context.save()
+        final class Box { var task: Task<Void, Never>? }
+        let box = Box()
+        let model = HookModel { _ in
+            box.task?.cancel()
+            return ClassifyResult(categoryKey: "finance", confidence: 0.9, reason: "new")
+        }
+        box.task = Task { @MainActor in
+            await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        }
+        await box.task?.value
+
+        #expect(profile(f, 0).userCategoryEvidence == "Matched “Finance” (90%): new")
+        #expect(profile(f, 1).userCategoryEvidence == "Matched “Finance” (81%): old")
+        #expect(profile(f, 2).userCategoryEvidence == "Matched “Finance” (82%): old")
+        #expect(f.editor.resortState == .finished(summary: "Sorted 1 sender into your categories. 0 are not sure which category. 2 kept their earlier answer because the model gave no new one."))
+    }
+
+    @Test func anAnswerWrittenDuringTheSortIsNotReplacedByAnOlderOne() async throws {
+        let f = try fixture(senders: 2)
+        profile(f, 0).userCategoryKey = "finance"
+        profile(f, 0).userCategoryEvidence = "Matched “Finance” (60%): old"
+        try f.context.save()
+        let model = HookModel { [f] address in
+            if address == "s1@x.example" {
+                // A read pass that was already running answers s0 meanwhile.
+                self.profile(f, 0).userCategoryKey = nil
+                self.profile(f, 0).userCategoryEvidence = SyncEngine.userCategoryAbstainEvidence
+            }
+            throw ResortFailure()
+        }
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+        #expect(f.editor.resortState == .failed(message: CategoryEditor.resortFailureMessage))
+        #expect(profile(f, 0).userCategoryKey == nil, "the newer answer stays")
+        #expect(profile(f, 0).userCategoryEvidence == SyncEngine.userCategoryAbstainEvidence)
     }
 
     @Test func aReadPassLeavesCategoriesAloneWhileASortRuns() async throws {
