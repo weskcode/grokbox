@@ -125,20 +125,24 @@ final class AppState {
             // summary is rebuilt here or it would go stale between them.
             self.refreshDigest(self.allAccounts)
         }
-        categories.onChange = { [weak self] in self?.refreshRecommendationsAfterCategoryChange() }
+        categories.onChange = { [weak self] affectsRecommendations in
+            if affectsRecommendations { self?.refreshRecommendationsAfterCategoryChange() }
+        }
         #if os(macOS)
         observeLockTriggers()
         #endif
     }
 
-    /// A category was added, edited or deleted, or a sensitivity word changed:
-    /// the saved recommendations were computed under the old ones. Rebuilt one
-    /// account at a time so the window stays responsive.
+    /// A category was added or deleted, or its name or "out of inbox" changed:
+    /// the saved recommendations were computed under the old ones. Only the
+    /// senders' recommendations are redone, from their profiles, one account at
+    /// a time so the window stays responsive.
     private func refreshRecommendationsAfterCategoryChange() {
         let accounts = allAccounts
+        let taxonomy = categories.taxonomy
         Task { @MainActor in
             for account in accounts {
-                do { try SenderProfileBuilder.rebuild(for: account, in: context) }
+                do { try SenderProfileBuilder.refreshRecommendations(for: account, in: context, taxonomy: taxonomy) }
                 catch { Log.note("recommendation refresh failed for \(account.displayName): \(error.localizedDescription)") }
                 await Task.yield()
             }

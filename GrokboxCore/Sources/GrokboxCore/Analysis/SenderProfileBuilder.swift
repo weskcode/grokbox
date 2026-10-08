@@ -205,6 +205,17 @@ public enum SenderProfileBuilder {
         return cleared
     }
 
+    /// Re-runs `Recommender` for senders with a user category, after the
+    /// taxonomy changed. Reads only the profiles, never the messages, so it is
+    /// cheap enough to run after every saved edit.
+    @discardableResult
+    public static func refreshRecommendations(for account: MailAccount, in context: ModelContext, taxonomy: CategoryTaxonomy) throws -> Int {
+        let affected = profiles(for: account, in: context).filter { $0.userCategoryKey != nil }
+        for profile in affected { refreshRecommendation(of: profile, taxonomy: taxonomy) }
+        try context.save()
+        return affected.count
+    }
+
     private static func refreshRecommendation(of profile: SenderProfile, taxonomy: CategoryTaxonomy) {
         let advice = Recommender.recommend(profile.assessment(taxonomy: taxonomy), category: profile.category,
                                            userCategory: taxonomy.category(for: profile.userCategoryKey))

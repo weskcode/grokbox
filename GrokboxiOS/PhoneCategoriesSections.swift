@@ -284,8 +284,10 @@ struct PhoneCategoryDetail: View {
             guard !isNew else { return }
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
-            editor.commit(draft)
+            editor.commitEdit(draft)
         }
+        // Going back within the autosave's pause would otherwise drop the last edit.
+        .onDisappear { if !isNew { editor.commitEdit(draft) } }
         .confirmationDialog("Delete “\(category?.label ?? "")”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete “\(category?.label ?? "")”", role: .destructive) {
                 if let category {

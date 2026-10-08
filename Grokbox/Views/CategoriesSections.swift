@@ -249,13 +249,15 @@ private struct CategoryRow: View {
                 .padding(.top, 10).padding(.bottom, 6)
             }
         }
-        // Saves when the draft is valid, a moment after typing stops. An invalid draft is
-        // never saved: the error under the field says why, and the saved category stays.
+        // Saves when the draft is valid, a moment after typing stops, and once more when the
+        // row goes away so the last edit is not lost. An invalid draft is never saved: the
+        // error under the field says why, and the saved category stays.
         .task(id: draft) {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
-            editor.commit(draft)
+            editor.commitEdit(draft)
         }
+        .onDisappear { editor.commitEdit(draft) }
         .confirmationDialog("Delete “\(category.label)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete “\(category.label)”", role: .destructive) {
                 editor.delete(key: category.key)

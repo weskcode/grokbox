@@ -197,3 +197,34 @@ struct UserCategoryBuilderTests {
         #expect(theirs.userCategoryKey == "finance")
     }
 }
+
+@MainActor
+@Suite(.serialized)
+struct RecommendationRefreshTests {
+    @Test func refreshRedoesOnlySendersWithACategoryFromTheirProfiles() throws {
+        let container = ModelContainer.grokboxTestContainer()
+        let context = container.mainContext
+        let account = MailAccount(displayName: "A", username: "a@x", host: "h", port: 1, kind: .generic, security: .tls)
+        context.insert(account)
+        let filed = SenderProfile(accountID: account.id, address: "alerts@bank.example")
+        filed.userCategoryKey = "finance"
+        filed.messageCount = 9
+        let plain = SenderProfile(accountID: account.id, address: "news@shop.example")
+        plain.recommendationReason = "untouched"
+        context.insert(filed); context.insert(plain)
+        try context.save()
+
+        let out = CategoryTaxonomy(categories: [UserCategory(key: "finance", label: "Finance", description: "d", fileOutOfInbox: true)])
+        #expect(try SenderProfileBuilder.refreshRecommendations(for: account, in: context, taxonomy: out) == 1)
+        #expect(filed.recommendation == .fileAutomatically)
+        #expect(plain.recommendationReason == "untouched")
+
+        let kept = CategoryTaxonomy(categories: [UserCategory(key: "finance", label: "Finance", description: "d", fileOutOfInbox: false)])
+        try SenderProfileBuilder.refreshRecommendations(for: account, in: context, taxonomy: kept)
+        #expect(filed.recommendation == .keep)
+
+        try SenderProfileBuilder.refreshRecommendations(for: account, in: context, taxonomy: .empty)
+        #expect(filed.recommendationReason != "Matches your “Finance” category.", "a deleted category stops applying")
+        #expect(filed.messageCount == 9, "counts come from the profile, not a rebuild")
+    }
+}

@@ -158,13 +158,66 @@ struct CategoryEditorTests {
     @Test func aSavedChangeTellsTheAppSoRecommendationsRefresh() {
         let editor = CategoryEditor(defaults: defaults())
         var calls = 0
-        editor.onChange = { calls += 1 }
+        editor.onChange = { _ in calls += 1 }
         editor.commit(draft("Finance"))
         editor.commit(draft("finance"))        // refused: no call
         editor.setLevel(.very, for: .needsYou)
         editor.setLevel(.very, for: .needsYou) // same value: no call
         editor.delete(key: "finance")
         #expect(calls == 3)
+    }
+
+    @Test func onlyChangesThatCanMoveARecommendationAskForARefresh() throws {
+        let editor = CategoryEditor(defaults: defaults())
+        var flags: [Bool] = []
+        editor.onChange = { flags.append($0) }
+        editor.commit(draft("Finance", "Banks"))                       // added: true
+        var edit = CategoryDraft(try #require(editor.categories.first))
+        edit.description = "Banks and tax"; editor.commitEdit(edit)  // description: false
+        edit.examples = ["Statement ready"]; editor.commitEdit(edit)  // examples: false
+        editor.setLevel(.very, for: .categoryFit)                    // threshold: false
+        edit.fileOutOfInbox = true; editor.commitEdit(edit)           // out of inbox: true
+        edit.label = "Money"; editor.commitEdit(edit)                 // label: true
+        editor.delete(key: "finance")                                // deleted: true
+        #expect(flags == [true, false, false, false, true, true, true])
+    }
+
+    @Test func recommendationsDifferOnlyOnKeysLabelsAndOutOfInbox() {
+        let base = CategoryTaxonomy(categories: [UserCategory(key: "a", label: "A", description: "d", fileOutOfInbox: true),
+                                                 UserCategory(key: "b", label: "B", description: "d")])
+        var same = base
+        same.categories[0].description = "other"
+        same.categories[0].examples = ["x"]
+        same.thresholds = TriageThresholds(actionRequired: 0.8, actionNotRequired: 0.1, categoryConfidence: 0.9)
+        same.categories.reverse()
+        #expect(!same.recommendationsDiffer(from: base))
+        var renamed = base; renamed.categories[1].label = "Bee"
+        var flipped = base; flipped.categories[0].fileOutOfInbox = false
+        var fewer = base; fewer.categories.removeLast()
+        for changed in [renamed, flipped, fewer, .empty] { #expect(changed.recommendationsDiffer(from: base)) }
+    }
+
+    @Test func aLastEditIsSavedWhenValidAndNeverBringsADeletedCategoryBack() throws {
+        let store = defaults()
+        let editor = CategoryEditor(defaults: store)
+        editor.commit(draft("Finance", "Banks"))
+        var edit = CategoryDraft(try #require(editor.categories.first))
+        edit.description = "Banks and tax"
+        #expect(editor.commitEdit(edit) == nil)
+        #expect(CategoryTaxonomy.load(from: store).categories.first?.description == "Banks and tax")
+
+        var invalid = edit
+        invalid.description = "  "
+        #expect(editor.commitEdit(invalid)?.field == .covers)
+        #expect(CategoryTaxonomy.load(from: store).categories.first?.description == "Banks and tax", "an invalid draft stays unsaved")
+
+        editor.delete(key: "finance")
+        #expect(editor.commitEdit(edit) == nil)
+        #expect(editor.categories.isEmpty, "a save after Delete does not re-add it")
+        #expect(CategoryTaxonomy.load(from: store).categories.isEmpty)
+
+        #expect(editor.commitEdit(draft("Travel")) == nil)
+        #expect(editor.categories.isEmpty, "a new draft needs Add")
     }
 
     @Test func eraseForgetsEverythingOnDiskAndInMemory() {

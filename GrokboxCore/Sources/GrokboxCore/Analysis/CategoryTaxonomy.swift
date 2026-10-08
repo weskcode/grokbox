@@ -63,6 +63,18 @@ public struct CategoryTaxonomy: Codable, Sendable, Equatable {
 
     public var isEmpty: Bool { categories.isEmpty }
 
+    /// Whether moving from `other` to this taxonomy can change a sender's
+    /// recommendation. `Recommender` reads only a category's key, label and
+    /// `fileOutOfInbox`. Descriptions, examples and thresholds matter only the
+    /// next time the model is asked; a stored answer is not re-judged.
+    public func recommendationsDiffer(from other: CategoryTaxonomy) -> Bool {
+        func basis(_ taxonomy: CategoryTaxonomy) -> [String: [String]] {
+            Dictionary(taxonomy.categories.map { ($0.key, [$0.label, $0.fileOutOfInbox ? "out" : "in"]) },
+                       uniquingKeysWith: { first, _ in first })
+        }
+        return basis(self) != basis(other)
+    }
+
     /// The category a model answer or a stored key refers to. Nil for a nil or
     /// unknown key, so a category deleted later quietly stops applying.
     public func category(for key: String?) -> UserCategory? {

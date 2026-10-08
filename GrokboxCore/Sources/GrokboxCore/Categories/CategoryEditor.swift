@@ -25,8 +25,10 @@ public final class CategoryEditor {
 
     private let defaults: UserDefaults
 
-    /// Called after a change was saved. The app refreshes sender recommendations here.
-    @ObservationIgnored public var onChange: (@MainActor () -> Void)?
+    /// Called after a change was saved, with whether it can change a sender's
+    /// recommendation (`CategoryTaxonomy.recommendationsDiffer`). The app
+    /// refreshes sender recommendations here when it can.
+    @ObservationIgnored public var onChange: (@MainActor (_ affectsRecommendations: Bool) -> Void)?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -115,6 +117,16 @@ public final class CategoryEditor {
         return persist(next)
     }
 
+    /// Saves an edit to a category that is already saved, when the draft is
+    /// valid: the autosave, and the last save when the editor goes away before
+    /// the autosave fired. A new draft needs Add, and a category deleted
+    /// meanwhile stays deleted, so this does nothing for either.
+    @discardableResult
+    public func commitEdit(_ draft: CategoryDraft) -> CategoryProblem? {
+        guard let key = draft.key, taxonomy.category(for: key) != nil else { return nil }
+        return commit(draft)
+    }
+
     /// Removes the category. Senders filed under it keep their stored key, which no
     /// longer resolves, so they read as unsorted until the next sort.
     public func delete(key: String) {
@@ -142,8 +154,9 @@ public final class CategoryEditor {
         } catch {
             return CategoryProblem(field: .form, message: "Couldn't save your categories. \(error.localizedDescription)")
         }
+        let affectsRecommendations = next.recommendationsDiffer(from: taxonomy)
         taxonomy = next
-        onChange?()
+        onChange?(affectsRecommendations)
         return nil
     }
 
