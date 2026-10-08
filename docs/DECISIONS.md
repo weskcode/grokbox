@@ -631,10 +631,12 @@ on the demo corpus and then on real mail.
 
 Two rules keep a bad number from losing mail. A needs-you call that a low
 likelihood contradicts becomes not sure, not worth knowing, so `SweepGuard`
-still holds it. And `Triage.fraction(fromModelNumber:)` reads every model
-number the same way on both backends: a value from 0 to 1 is already a
-fraction, a value above 1 is a percent. Small models sometimes ignore "0 to
-100", so a bare 1 means 100%, never 1%.
+still holds it. And an unclear number takes its lower reading. Apple's model
+answers in whole numbers from 0 to 100, so its 1 is 1%. Ollama answers in
+free-form JSON, and small models sometimes ignore "0 to 100" and answer 0.8,
+so `Triage.fraction(fromModelNumber:)` reads a value strictly between 0 and 1
+as a fraction and anything else, a bare 1 included, as a percent. Infinity
+and NaN are no answer.
 
 A sender is assigned a category during a read pass, or when the user presses
 "Sort my senders again". If the model call fails for a sender, that sender is

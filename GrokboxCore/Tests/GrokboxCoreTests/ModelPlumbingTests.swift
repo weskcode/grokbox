@@ -97,13 +97,13 @@ struct OllamaTriageTests {
         #expect(Triage.fraction(fromModelNumber: 80) == 0.8)
         #expect(Triage.fraction(fromModelNumber: 0.8) == 0.8, "already a fraction")
         #expect(Triage.fraction(fromModelNumber: 0) == 0)
-        #expect(Triage.fraction(fromModelNumber: 1) == 1, "a bare 1 is a fraction: 100%, not 1%")
+        #expect(Triage.fraction(fromModelNumber: 1) == 0.01, "a bare 1 is 1%, the lower reading")
         #expect(Triage.fraction(fromModelNumber: 400) == 1)
         #expect(Triage.fraction(fromModelNumber: -3) == 0)
     }
 
-    @Test func readTakesABareOneAsCertainAndAFractionAsIs() async throws {
-        for (reply, expected) in [("1", 1.0), ("0.8", 0.8), ("1.0", 1.0)] {
+    @Test func readTakesABareOneAsOnePercentAndAFractionAsIs() async throws {
+        for (reply, expected) in [("1", 0.01), ("0.8", 0.8), ("1.0", 0.01)] {
             let (provider, server) = try await provider(replying: #"{"summary":"s","importance":"needsYou","reason":"r","actionLikelihood":"# + reply + "}")
             defer { server.stop() }
             #expect(try await provider.read(readRequest).actionLikelihood == expected, "reply \(reply)")
@@ -194,5 +194,32 @@ struct AppleOnDeviceClassifyTests {
         let likelihood = try #require(read.actionLikelihood)
         #expect((0...1).contains(likelihood))
         print("APPLE read likelihood:", likelihood)
+    }
+}
+
+struct AppleGuidedNumberTests {
+    @Test func aGuidedConfidenceOfOneIsOnePercentAndFilesNoCategory() {
+        guard #available(macOS 26.0, *) else { return }
+        let result = GeneratedClassification(categoryKey: "finance", confidence: 1, reason: "bank").classifyResult
+        #expect(result.confidence == 0.01)
+        #expect(TaxonomyDecision.resolve(result, in: taxonomy) == nil)
+    }
+
+    @Test func aGuidedLikelihoodOfOneIsOnePercentAndDoesNotMakeNeedsYou() throws {
+        guard #available(macOS 26.0, *) else { return }
+        let read = GeneratedRead(summary: "Sale ends soon.", importance: .noise, reason: "marketing", action: .none,
+                                 due: "", quick: false, actionLikelihood: 1).readResult
+        let likelihood = try #require(read.actionLikelihood)
+        #expect(likelihood == 0.01)
+        #expect(Triage.importance(actionLikelihood: likelihood, fallback: read.importance, thresholds: .standard) == .noise)
+    }
+
+    @Test(arguments: [(0, 0.0), (55, 0.55), (100, 1.0)])
+    func guidedNumbersArePercents(value: Int, expected: Double) {
+        guard #available(macOS 26.0, *) else { return }
+        #expect(GeneratedClassification(categoryKey: "finance", confidence: value, reason: "r").classifyResult.confidence == expected)
+        let read = GeneratedRead(summary: "s", importance: .worthKnowing, reason: "r", action: .none, due: "", quick: false,
+                                 actionLikelihood: value).readResult
+        #expect(read.actionLikelihood == expected)
     }
 }

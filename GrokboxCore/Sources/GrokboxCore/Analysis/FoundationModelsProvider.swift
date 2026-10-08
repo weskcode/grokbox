@@ -35,17 +35,7 @@ public struct FoundationModelsProvider: TextModel {
         } catch let error as LanguageModelSession.GenerationError {
             throw ModelError.generation(Self.describe(error))
         }
-        let generated = response.content
-        let due = generated.due.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ReadResult(
-            summary: generated.summary.trimmingCharacters(in: .whitespacesAndNewlines),
-            importance: generated.importance.importance,
-            reason: generated.reason,
-            actionType: generated.action.actionType,
-            dueHint: due.isEmpty || due.lowercased() == "none" ? nil : due,
-            isQuick: generated.quick,
-            actionLikelihood: Triage.fraction(fromModelNumber: Double(generated.actionLikelihood))
-        )
+        return response.content.readResult
     }
 
     public func categorize(_ request: CategorizeRequest) async throws -> CategorizeResult {
@@ -68,9 +58,7 @@ public struct FoundationModelsProvider: TextModel {
         } catch let error as LanguageModelSession.GenerationError {
             throw ModelError.generation(Self.describe(error))
         }
-        return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(response.content.categoryKey),
-                              confidence: Triage.fraction(fromModelNumber: Double(response.content.confidence)) ?? 0,
-                              reason: response.content.reason.trimmingCharacters(in: .whitespacesAndNewlines))
+        return response.content.classifyResult
     }
 
     /// The framework's own descriptions are opaque ("error -1"). Say what
@@ -138,6 +126,22 @@ struct GeneratedRead {
 }
 
 @available(macOS 26.0, *)
+extension GeneratedRead {
+    var readResult: ReadResult {
+        let due = self.due.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ReadResult(
+            summary: summary.trimmingCharacters(in: .whitespacesAndNewlines),
+            importance: importance.importance,
+            reason: reason,
+            actionType: action.actionType,
+            dueHint: due.isEmpty || due.lowercased() == "none" ? nil : due,
+            isQuick: quick,
+            actionLikelihood: Triage.fraction(fromPercent: Double(actionLikelihood))
+        )
+    }
+}
+
+@available(macOS 26.0, *)
 @Generable
 struct GeneratedClassification {
     @Guide(description: "Exactly one category key from the instructions, or __review__ if none clearly fits.")
@@ -146,6 +150,15 @@ struct GeneratedClassification {
     var confidence: Int
     @Guide(description: "Under 8 words: the evidence.")
     var reason: String
+}
+
+@available(macOS 26.0, *)
+extension GeneratedClassification {
+    var classifyResult: ClassifyResult {
+        ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(categoryKey),
+                       confidence: Triage.fraction(fromPercent: Double(confidence)),
+                       reason: reason.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 }
 
 @available(macOS 26.0, *)

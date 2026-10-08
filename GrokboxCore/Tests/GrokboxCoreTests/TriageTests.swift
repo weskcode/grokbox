@@ -51,21 +51,23 @@ struct TriageTests {
         }
     }
 
-    @Test func aBareOneFromTheModelReadsAsCertainNotOnePercent() {
+    @Test func aBareOneFromTheModelReadsAsOnePercentNotCertain() {
         let likelihood = Triage.fraction(fromModelNumber: 1)
-        #expect(likelihood == 1)
-        #expect(triage(likelihood, fallback: .needsYou) == .needsYou)
+        #expect(likelihood == 0.01)
+        #expect(triage(likelihood, fallback: .noise) == .noise, "a bare 1 does not raise a message to needs you")
+        #expect(triage(likelihood, fallback: .needsYou) == .unsure)
     }
 
     @Test(arguments: [
-        (0.0, 0.0), (0.8, 0.8), (1.0, 1.0), (1.5, 0.015), (55, 0.55), (80, 0.8), (100, 1), (400, 1), (-3, 0), (-0.5, 0),
+        (0.0, 0.0), (0.8, 0.8), (0.999, 0.999), (1.0, 0.01), (1.5, 0.015), (55, 0.55), (80, 0.8), (100, 1), (400, 1), (-3, 0), (-0.5, 0),
     ])
-    func modelNumbersInZeroToOneAreFractionsAndAboveArePercents(value: Double, expected: Double) {
+    func modelNumbersStrictlyBetweenZeroAndOneAreFractionsAndTheRestArePercents(value: Double, expected: Double) {
         #expect(Triage.fraction(fromModelNumber: value) == expected)
     }
 
-    @Test func aNotANumberModelNumberIsNoAnswer() {
-        #expect(Triage.fraction(fromModelNumber: .nan) == nil)
+    @Test(arguments: [Double.nan, .infinity, -.infinity])
+    func aModelNumberThatIsNotFiniteIsNoAnswer(value: Double) {
+        #expect(Triage.fraction(fromModelNumber: value) == nil)
     }
 
     @Test func aHighLikelihoodRaisesAnythingToNeedsYou() {

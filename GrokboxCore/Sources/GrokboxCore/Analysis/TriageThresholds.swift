@@ -56,15 +56,18 @@ public enum Triage {
         return min(max(percent, 0), 100) / 100
     }
 
-    /// The one rule for every number a model is asked for as "0 to 100"
-    /// (action likelihood and category confidence, Apple's model and Ollama):
-    /// a value in 0...1 is already a fraction, a value above 1 is a percent.
-    /// Small models sometimes answer 0.8 or 1 when told "0 to 100", so a bare 1
-    /// reads as 100%, never 1%. For an action likelihood that errs toward
-    /// "needs you", which nothing sweeps. Negative values read as 0, values
-    /// above 100 as 1, and NaN as no answer.
+    /// A free-form number a model was asked for as "0 to 100" (Ollama's JSON).
+    /// Apple's guided fields are integers in 0...100 and use
+    /// `fraction(fromPercent:)` instead, since there 1 can only mean 1%.
+    ///
+    /// Small models sometimes answer 0.8 meaning 80%, so a value strictly
+    /// between 0 and 1 is already a fraction. 0, 1 and anything above are
+    /// percents: a bare 1 reads as 1%, the lower of its two readings, because
+    /// a high number is what files a sender into a category or raises a
+    /// message to "needs you". Negative values read as 0, values above 100 as
+    /// 1, and NaN or infinity as no answer.
     public static func fraction(fromModelNumber value: Double) -> Double? {
-        guard !value.isNaN else { return nil }
-        return value <= 1 ? max(value, 0) : fraction(fromPercent: value)
+        guard value.isFinite else { return nil }
+        return value > 0 && value < 1 ? value : fraction(fromPercent: value)
     }
 }
