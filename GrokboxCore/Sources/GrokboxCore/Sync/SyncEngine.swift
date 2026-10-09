@@ -592,11 +592,12 @@ public final class SyncEngine {
     /// For "Sort my senders again": the user asked for every sender now.
     func forgetClassifyFailures() { classifyRetryAfter = [:] }
 
-    /// True while "Sort my senders again" runs. A read pass that starts
-    /// meanwhile leaves user categories to it, so the model is not asked about
-    /// the same senders twice. One already running when the sort starts can
-    /// still answer for a sender; the sort then keeps that answer, since it
-    /// restores earlier answers only to senders left with none.
+    /// True while "Sort my senders again" runs. A read pass checks it when it
+    /// reaches its category step, not when it starts, and leaves user
+    /// categories to the sort if it is set, so the model is not asked about
+    /// the same senders twice. A pass already inside that step when the sort
+    /// starts can still answer for a sender; the sort then keeps that answer,
+    /// since it restores earlier answers only to senders left with none.
     public internal(set) var isResortingCategories = false
 
     /// The read pass's category step.
