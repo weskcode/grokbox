@@ -213,15 +213,15 @@ struct AppleOnDeviceClassifyTests {
 }
 
 struct AppleGuidedNumberTests {
+    @available(macOS 26.0, *)
     @Test func aGuidedConfidenceOfOneIsOnePercentAndFilesNoCategory() {
-        guard #available(macOS 26.0, *) else { return }
         let result = GeneratedClassification(categoryKey: "finance", confidence: 1, reason: "bank").classifyResult
         #expect(result.confidence == 0.01)
         #expect(TaxonomyDecision.resolve(result, in: taxonomy) == nil)
     }
 
+    @available(macOS 26.0, *)
     @Test func aGuidedLikelihoodOfOneIsOnePercentAndDoesNotMakeNeedsYou() throws {
-        guard #available(macOS 26.0, *) else { return }
         let read = GeneratedRead(summary: "Sale ends soon.", importance: .noise, reason: "marketing", action: .none,
                                  due: "", quick: false, actionLikelihood: 1).readResult
         let likelihood = try #require(read.actionLikelihood)
@@ -229,9 +229,9 @@ struct AppleGuidedNumberTests {
         #expect(Triage.importance(actionLikelihood: likelihood, fallback: read.importance, thresholds: .standard) == .noise)
     }
 
+    @available(macOS 26.0, *)
     @Test(arguments: [(0, 0.0), (55, 0.55), (100, 1.0)])
     func guidedNumbersArePercents(value: Int, expected: Double) {
-        guard #available(macOS 26.0, *) else { return }
         #expect(GeneratedClassification(categoryKey: "finance", confidence: value, reason: "r").classifyResult.confidence == expected)
         let read = GeneratedRead(summary: "s", importance: .worthKnowing, reason: "r", action: .none, due: "", quick: false,
                                  actionLikelihood: value).readResult
