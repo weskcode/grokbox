@@ -185,11 +185,26 @@ struct UserCategoryPassTests {
 
     @Test func aCancelledCallInsideARunningPassIsNotAFailureEither() async throws {
         let f = try fixture()
-        let model = CancellingModel(cancelling: ["bank@x.example"])
-        let pass = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
-        #expect(pass.failed == 0 && pass.filed == 4, "the pass went on to the other senders")
+        final class Box { var task: Task<SyncEngine.UserCategoryPass, Never>? }
+        let box = Box()
+        let model = CancellingModel(cancelling: ["bank@x.example"], onCancel: { box.task?.cancel() })
+        box.task = Task { @MainActor in
+            await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
+        }
+        let pass = try #require(await box.task?.value)
+        #expect(pass.failed == 0, "the task was stopped, so the throw is not the model's fault")
         let bank = try #require(f.profiles["bank"])
         #expect(!f.engine.isWaitingToRetryClassify(bank.key))
+    }
+
+    @Test func aCancellationErrorFromATaskThatWasNotStoppedIsAFailure() async throws {
+        let f = try fixture()
+        let model = CancellingModel(cancelling: ["bank@x.example"])
+        let pass = await f.engine.classifyUserCategories(account: f.account, model: model, taxonomy: taxonomy)
+        #expect(pass.failed == 1, "a backend that gives up on its own is a failure, not a stop")
+        #expect(pass.filed == 4, "the pass went on to the other senders")
+        let bank = try #require(f.profiles["bank"])
+        #expect(f.engine.isWaitingToRetryClassify(bank.key), "it goes on the retry list so it cannot starve the pass")
     }
 
     @Test func theRetryListDoesNotRedrawViews() async throws {

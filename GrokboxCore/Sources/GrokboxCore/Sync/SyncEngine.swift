@@ -638,8 +638,10 @@ public final class SyncEngine {
                 result = try await model.classify(request, taxonomy: taxonomy)
             } catch {
                 // Stopped is not failed: the sender stays eligible for the next
-                // pass, which is what the re-sort summary tells the user.
-                if error is CancellationError || Task.isCancelled { continue }
+                // pass, which is what the re-sort summary tells the user. A
+                // CancellationError from a task nobody cancelled (a backend's
+                // own timeout) is a failure, or it would starve the pass.
+                if Task.isCancelled { continue }
                 classifyRetryAfter[profile.key] = now.addingTimeInterval(Self.classifyRetryInterval)
                 pass.failed += 1
                 continue
