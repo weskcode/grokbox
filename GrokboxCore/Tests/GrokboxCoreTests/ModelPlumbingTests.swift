@@ -112,6 +112,7 @@ struct OllamaTriageTests {
 
     @Test(arguments: [
         (#""80""#, 0.8 as Double?), (#"" 80 ""#, 0.8), (#""80%""#, 0.8), (#""0.4""#, 0.4), ("80.0", 0.8),
+        (#""0.6%""#, 0.6 / 100), (#""1%""#, 0.01),
         (#""high""#, nil), ("true", nil), ("null", nil), (#"{"value":80}"#, nil), ("[80]", nil), (#""""#, nil),
         (#""inf""#, nil), (#""infinity""#, nil), (#""-inf""#, nil), (#""nan""#, nil),
     ])
@@ -124,12 +125,20 @@ struct OllamaTriageTests {
         #expect(result.actionLikelihood == expected, "\(raw)")
     }
 
+    @Test func readTakesAPercentSignedFractionAsAPercentAndDoesNotMakeNeedsYou() async throws {
+        let (provider, server) = try await provider(replying: #"{"summary":"s","importance":"noise","reason":"r","actionLikelihood":"0.6%"}"#)
+        defer { server.stop() }
+        let read = try await provider.read(readRequest)
+        let likelihood = try #require(read.actionLikelihood)
+        #expect(Triage.importance(actionLikelihood: likelihood, fallback: .needsYou, thresholds: .standard) != .needsYou)
+    }
+
     @Test(arguments: [#""inf""#, #""infinity""#, #""-Infinity""#, #""nan""#])
     func aLenientNumberThatIsNotFiniteIsNoAnswer(raw: String) throws {
         #expect(try JSONDecoder().decode(OllamaProvider.LenientNumber.self, from: Data(raw.utf8)).value == nil)
     }
 
-    @Test(arguments: [(#""82""#, 0.82), (#""82%""#, 0.82), (#""high""#, 0.0), ("null", 0.0), ("false", 0.0), (#""inf""#, 0.0), (#""Infinity""#, 0.0)])
+    @Test(arguments: [(#""82""#, 0.82), (#""82%""#, 0.82), (#""0.7%""#, 0.7 / 100), (#""high""#, 0.0), ("null", 0.0), ("false", 0.0), (#""inf""#, 0.0), (#""Infinity""#, 0.0)])
     func classifySurvivesAConfidenceInAnyShape(raw: String, expected: Double) async throws {
         let (provider, server) = try await provider(replying: #"{"categoryKey":"finance","confidence":"# + raw + #","reason":"bank"}"#)
         defer { server.stop() }

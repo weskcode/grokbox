@@ -69,7 +69,7 @@ public struct OllamaProvider: TextModel {
             actionType: parsed.action.flatMap(ActionType.init(rawValue:)) ?? .none,
             dueHint: due.isEmpty || due.lowercased() == "none" || due.lowercased() == "null" ? nil : due,
             isQuick: parsed.quick ?? false,
-            actionLikelihood: parsed.actionLikelihood?.value.flatMap(Triage.fraction(fromModelNumber:))
+            actionLikelihood: parsed.actionLikelihood?.fraction
         )
     }
 
@@ -92,7 +92,7 @@ public struct OllamaProvider: TextModel {
         let envelope = try JSONDecoder().decode(GenerateResponse.self, from: data)
         let parsed = try JSONDecoder().decode(ClassifyOutput.self, from: Data(envelope.response.utf8))
         return ClassifyResult(categoryKey: TaxonomyDecision.normalizedKey(parsed.categoryKey),
-                              confidence: parsed.confidence?.value.flatMap(Triage.fraction(fromModelNumber:)) ?? 0,
+                              confidence: parsed.confidence?.fraction ?? 0,
                               reason: (parsed.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
@@ -108,6 +108,15 @@ public struct OllamaProvider: TextModel {
     /// read; anything else, "inf" and "nan" included, is no answer.
     struct LenientNumber: Decodable, Equatable {
         var value: Double?
+        /// The answer carried a % sign, so it is a percent even below 1.
+        var isPercent = false
+
+        /// The answer as a 0...1 fraction. An explicit % is always a percent
+        /// ("0.7%" is 0.007); a bare number may already be a fraction.
+        var fraction: Double? {
+            guard let value else { return nil }
+            return isPercent ? Triage.fraction(fromPercent: value) : Triage.fraction(fromModelNumber: value)
+        }
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
@@ -116,7 +125,10 @@ public struct OllamaProvider: TextModel {
                 number = decoded
             } else if let text = try? container.decode(String.self) {
                 var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.hasSuffix("%") { trimmed.removeLast() }
+                if trimmed.hasSuffix("%") {
+                    trimmed.removeLast()
+                    isPercent = true
+                }
                 number = Double(trimmed.trimmingCharacters(in: .whitespaces))
             } else {
                 number = nil
