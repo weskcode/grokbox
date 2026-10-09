@@ -83,16 +83,19 @@ extension CategoryEditor {
         }
 
         // Only a sender with no answer now is restored, so an answer written
-        // during the run is never replaced by an older one.
+        // during the run is never replaced by an older one. Editing is open
+        // while a sort runs, so the restore reads the current categories: an
+        // answer for a category deleted meanwhile is not put back, and the
+        // recommendation follows the category as it is now.
+        let current = self.taxonomy
         var kept: Set<String> = []
         for account in accounts {
             for profile in SenderProfileBuilder.profiles(for: account, in: context)
             where profile.userCategoryKey == nil && profile.userCategoryEvidence == nil {
                 guard let was = before[profile.key], was.key != nil || was.evidence != nil else { continue }
-                let category = taxonomy.category(for: was.key)
-                SenderProfileBuilder.setUserCategory(category, evidence: was.evidence ?? "", on: profile, taxonomy: taxonomy)
-                // A stale key has no category to pass; keep it as it was.
-                profile.userCategoryKey = was.key
+                let category = current.category(for: was.key)
+                if was.key != nil, category == nil { continue }
+                SenderProfileBuilder.setUserCategory(category, evidence: was.evidence ?? "", on: profile, taxonomy: current)
                 profile.userCategoryEvidence = was.evidence
                 kept.insert(profile.key)
             }
@@ -103,7 +106,7 @@ extension CategoryEditor {
             resortState = Task.isCancelled ? .finished(summary: Self.resortStoppedSummary) : .failed(message: Self.resortFailureMessage)
             return
         }
-        resortState = .finished(summary: Self.summary(accounts: accounts, taxonomy: taxonomy, context: context,
+        resortState = .finished(summary: Self.summary(accounts: accounts, taxonomy: current, context: context,
                                                       stopped: Task.isCancelled, stalled: stalled, kept: kept))
     }
 

@@ -236,6 +236,40 @@ struct CategoryResortTests {
         #expect(profile(f, 0).userCategoryEvidence == SyncEngine.userCategoryAbstainEvidence)
     }
 
+    @Test func theRestoreFollowsCategoriesEditedWhileTheSortRan() async throws {
+        let f = try fixture(senders: 4)
+        f.editor.commit(CategoryDraft(label: "Family", description: "Relatives", fileOutOfInbox: false))
+        f.editor.commit(CategoryDraft(label: "Work", description: "Work things", fileOutOfInbox: true))
+        for (n, key, label) in [(0, "finance", "Finance"), (1, "family", "Family"), (2, "work", "Work")] {
+            SenderProfileBuilder.setUserCategory(f.editor.taxonomy.category(for: key), evidence: "Matched “\(label)” (90%): old",
+                                                 on: profile(f, n), taxonomy: f.editor.taxonomy)
+        }
+        try f.context.save()
+        #expect(profile(f, 0).recommendation == .fileAutomatically)
+        // While the first sender is being asked, Finance stops leaving the
+        // inbox and Work is deleted. Only s3 gets an answer.
+        let model = HookModel { [f] address in
+            if address == "s0@x.example" {
+                let finance = try #require(f.editor.taxonomy.category(for: "finance"))
+                var draft = CategoryDraft(finance)
+                draft.fileOutOfInbox = false
+                f.editor.commit(draft)
+                f.editor.delete(key: "work")
+            }
+            if address == "s3@x.example" { return ClassifyResult(categoryKey: "family", confidence: 0.9, reason: "new") }
+            throw ResortFailure()
+        }
+        await f.editor.sortAgain(accounts: [f.account], model: model, engine: f.engine, in: f.context)
+
+        #expect(profile(f, 0).userCategoryKey == "finance")
+        #expect(profile(f, 0).recommendation == .keep, "judged by Finance as it is now, which stays in the inbox")
+        #expect(profile(f, 1).userCategoryKey == "family")
+        #expect(profile(f, 2).userCategoryKey == nil && profile(f, 2).userCategoryEvidence == nil, "the deleted category's answer is not put back")
+        #expect(profile(f, 3).userCategoryKey == "family")
+        guard case .finished(let summary) = f.editor.resortState else { Issue.record("not finished: \(f.editor.resortState)"); return }
+        #expect(summary.contains("2 kept their earlier answer"), "Work's answer is not counted as kept")
+    }
+
     @Test func aReadPassLeavesCategoriesAloneWhileASortRuns() async throws {
         let f = try fixture(senders: 3)
         final class Seen { var during: [Bool] = []; var readFiled: [Int] = [] }
