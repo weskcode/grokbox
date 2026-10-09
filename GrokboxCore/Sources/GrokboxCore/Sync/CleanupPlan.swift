@@ -58,7 +58,9 @@ public struct CleanupPlan: Sendable {
     /// built-in category's. Never the user's category: a model answer that
     /// arrives after approval must not move mail the user already approved
     /// (ADR-0007). A user-category folder the user did approve is pinned on
-    /// the rule as its custom folder when the sweep runs (`PlanExecutor`).
+    /// the rule as its custom folder when the approval is recorded:
+    /// `RuleStore.approveSweep`, called from Sweep and Senders, and from
+    /// `PlanExecutor` when it records a rule.
     public static func approvedFolder(for cluster: SenderCluster, override: SenderOverride?) -> String {
         override?.customFolder ?? cluster.category.folderName
     }
