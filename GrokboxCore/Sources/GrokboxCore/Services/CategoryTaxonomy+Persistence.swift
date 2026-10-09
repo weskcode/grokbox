@@ -27,7 +27,8 @@ extension CategoryTaxonomy {
     /// checked on its own: one that cannot be read or would not pass
     /// `validate` is left out, and so is a later one reusing a key or name, so
     /// one bad entry never costs the others. Thresholds that would not pass
-    /// fall back to the standard ones. Loading never writes; the stored data
+    /// fall back to the standard ones: the two action cut points together, and
+    /// the category confidence on its own. Loading never writes; the stored data
     /// stays as it was until the next `save`.
     public static func loadReporting(from defaults: UserDefaults = .standard) -> Loaded {
         guard let data = defaults.data(forKey: defaultsKey) else { return Loaded(taxonomy: .empty, leftOutCategories: false) }
@@ -40,7 +41,18 @@ extension CategoryTaxonomy {
             kept.append(category)
         }
         var thresholds = stored.thresholds ?? .standard
-        if (try? CategoryTaxonomy(thresholds: thresholds).validate()) == nil { thresholds = .standard }
+        let standard = TriageThresholds.standard
+        // The two action cut points stand or fall together; the category
+        // confidence is checked alone, so a valid one survives a bad pair.
+        let pair = TriageThresholds(actionRequired: thresholds.actionRequired, actionNotRequired: thresholds.actionNotRequired,
+                                    categoryConfidence: standard.categoryConfidence)
+        if (try? CategoryTaxonomy(thresholds: pair).validate()) == nil {
+            thresholds.actionRequired = standard.actionRequired
+            thresholds.actionNotRequired = standard.actionNotRequired
+        }
+        if (try? CategoryTaxonomy(thresholds: TriageThresholds(categoryConfidence: thresholds.categoryConfidence)).validate()) == nil {
+            thresholds.categoryConfidence = standard.categoryConfidence
+        }
         return Loaded(taxonomy: CategoryTaxonomy(categories: kept, thresholds: thresholds),
                       leftOutCategories: stored.categoriesUnreadable || kept.count < stored.categories.count)
     }

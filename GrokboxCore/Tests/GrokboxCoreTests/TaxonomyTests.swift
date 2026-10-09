@@ -163,6 +163,18 @@ struct TaxonomyPersistenceTests {
         }
     }
 
+    @Test func aValidCategoryConfidenceSurvivesActionThresholdsThatAreOutOfOrder() throws {
+        let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
+        for pair in [#""actionRequired":0.3,"actionNotRequired":0.5"#, #""actionRequired":1.5,"actionNotRequired":0.2"#] {
+            store(#"{"categories":["# + financeJSON + #"],"thresholds":{"# + pair + #","categoryConfidence":0.75}}"#, in: defaults)
+            let loaded = CategoryTaxonomy.load(from: defaults)
+            #expect(loaded.thresholds == TriageThresholds(actionRequired: 0.55, actionNotRequired: 0.20, categoryConfidence: 0.75), "\(pair)")
+        }
+        store(#"{"categories":[],"thresholds":{"actionRequired":0.7,"actionNotRequired":0.3,"categoryConfidence":1.5}}"#, in: defaults)
+        #expect(CategoryTaxonomy.load(from: defaults).thresholds == TriageThresholds(actionRequired: 0.7, actionNotRequired: 0.3, categoryConfidence: 0.60),
+                "and a bad confidence does not cost a valid pair")
+    }
+
     @Test func aNotANumberStringReadsAsTheDefaultForThatField() throws {
         let (defaults, cleanup) = try isolatedDefaults(); defer { cleanup() }
         store(#"{"categories":[],"thresholds":{"actionRequired":"NaN","actionNotRequired":0.3,"categoryConfidence":0.7}}"#, in: defaults)
