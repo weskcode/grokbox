@@ -547,7 +547,8 @@ changes nothing. `load` validates what it reads, because the stored JSON can be
 edited by hand or written by another build, or by an earlier build with looser
 rules. Each category is checked on its own: one that cannot be read or would
 not pass, and a later one reusing a key or name, is left out and the rest
-load. Thresholds that would not pass load as the standard ones. When a category
+load. Thresholds that would not pass load as the standard ones: the two
+action cut points together, the category confidence on its own. When a category
 was left out, the Categories settings say so in one line, and the app redoes
 sender recommendations so none still names it. Loading never rewrites the
 stored data; the next save stores what loaded.
@@ -639,12 +640,14 @@ on the demo corpus and then on real mail.
 
 Two rules keep a bad number from losing mail. A needs-you call that a low
 likelihood contradicts becomes not sure, not worth knowing, so `SweepGuard`
-still holds it. And an unclear number takes its lower reading. Apple's model
-answers in whole numbers from 0 to 100, so its 1 is 1%. Ollama answers in
-free-form JSON, and small models sometimes ignore "0 to 100" and answer 0.8,
-so `Triage.fraction(fromModelNumber:)` reads a value strictly between 0 and 1
-as a fraction and anything else, a bare 1 included, as a percent. Infinity
-and NaN are no answer.
+still holds it. And a bare 1, the one number that reads two ways, is 1%, the
+lower reading. Apple's model answers in whole numbers from 0 to 100, so its 1
+is 1%. Ollama answers in free-form JSON, and small models sometimes ignore "0
+to 100" and answer 0.8, so `Triage.fraction(fromModelNumber:)` reads a value
+strictly between 0 and 1 as a fraction. 0, 1 and anything above are percents.
+A number with an explicit % sign is always a percent: "0.7%" is 0.007.
+Ollama's prompt asks for an integer from 0 to 100, so a bare 1 from it is 1%.
+Infinity and NaN are no answer.
 
 A sender is assigned a category during a read pass, or when the user presses
 "Sort my senders again". If the model call fails for a sender, that sender is
@@ -653,7 +656,10 @@ senders cannot fill every pass and keep the rest unsorted. A call cut short by
 Stop is not a failure. When "Sort my senders again" ends, failed or stopped,
 every sender the model gave no new answer keeps the answer it had before, so a
 sender in a keep-in-inbox category does not turn up in Sweep meanwhile. An
-answer written during the sort is never replaced by an older one.
+answer written during the sort is never replaced by an older one. Categories
+can be edited while a sort runs, so the answers are put back against the
+categories as they are then: an answer for a category deleted meanwhile is not
+restored.
 
 **Shipped with this decision.** Settings on both apps edits the categories and
 the three "how sure" words. Both Brief screens have a "Not sure" section, so an
