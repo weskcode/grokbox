@@ -9,3 +9,4 @@ xcuserdata/
 .build/
 *.unreadable
 dist/
+.env*

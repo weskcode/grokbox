@@ -823,7 +823,7 @@ rather than overlapping.
   live on 2026-09-22, the same plan now shows **161 messages / 6 senders**
   (Notifications 118, Promotions 41, Newsletters 2) — mail volume grew in the
   15 days between. Indexing/reading remain read-only by construction; nothing
-  in the real Gmail account (156481176+weskcode@users.noreply.github.com) has ever been modified by
+  in the real Gmail account has ever been modified by
   the app. Sender-level snapshot at the time of this check, for reference when
   someone next opens the tab (percentages will already be stale — the point is
   the shape, not the exact numbers): GitHub notifications 87 msgs/96% unread,
