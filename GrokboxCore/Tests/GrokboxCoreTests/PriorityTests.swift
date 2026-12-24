@@ -39,7 +39,7 @@ struct DueDateParserTests {
     @Test(arguments: [
         ("by Friday 5pm", 9, 4), ("by 5pm Friday", 9, 4), ("by 5 pm on Friday", 9, 4), ("Friday at 17:00", 9, 4), ("Friday 17:00 hours", 9, 4), ("Friday at 1700 hours", 9, 4),
         ("by Mon 5pm", 9, 7), ("by end of day Friday", 9, 4), ("EOD Friday", 9, 4),
-        ("today by 5pm", 9, 2), ("by 5pm today", 9, 2), ("5 pm tonight", 9, 2), ("by end of day today", 9, 2),
+        ("today by 5pm", 9, 2), ("by 5pm today", 9, 2), ("5 pm tonight", 9, 2), ("9.30 Friday", 9, 4), ("5.10pm Friday", 9, 4), ("$5.10 due Friday", 9, 4), ("by end of day today", 9, 2),
         ("by 5pm tomorrow", 9, 3), ("by end of day tomorrow", 9, 3),
     ])
     func aTimeOfDayIsNotACountOfDays(hint: String, month: Int, dayOfMonth: Int) {
@@ -52,6 +52,7 @@ struct DueDateParserTests {
         ("15 October 17:00", 10, 15), ("5pm on Sep 12", 9, 12), ("Wednesday, September 2", 9, 2),
         ("September 12, 2026", 9, 12), ("October the 5th", 10, 5),
         ("by 17:30 Sep 12", 9, 12), ("10:30 October 5", 10, 5), ("by 17:00 September 14", 9, 14), ("17.30 Sep 12", 9, 12),
+        ("open 9-5 until September 12", 9, 12),
     ])
     func anExplicitDateWinsOverAWeekdayName(hint: String, month: Int, dayOfMonth: Int) {
         expect(hint, month, dayOfMonth)
@@ -88,13 +89,15 @@ struct DueDateParserTests {
     @Test(arguments: [
         "Friday, not today", "not today", "by Friday, before tomorrow's meeting", "Friday the 13th", "Friday, 2nd reminder",
         "2 hour meeting Friday", "room 12 may 5", "Sep 12-14", "12-14 Sep", "Sep 12 to Sep 14",
-        "2nd week of October",
+        "2nd week of October", "September 12 through 14", "September 12 thru 14", "September 12 until 14", "September 12 & 13",
+        "September 12, 13", "September 12 / 13", "12 through 14 September", "12 & 13 September", "12, 13 September",
     ])
     func aPhraseWhosePartsDisagreeIsNotGuessed(hint: String) {
         #expect(DueDateParser.parse(hint, relativeTo: anchor) == nil)
     }
 
-    @Test(arguments: ["EOD 9/12", "2026-09-12 EOD", "Friday 9/18", "EOD October", "EOD in thirty days"])
+    @Test(arguments: ["EOD 9/12", "2026-09-12 EOD", "Friday 9/18", "EOD October", "EOD in thirty days",
+                      "EOD 18.09", "today 18.09", "by Friday, 18.09.", "Friday 18.9.", "Friday (18.09.2026)", "Friday 18.09.26", "Friday 18-09-2026"])
     func aDateItCannotReadIsNotReplacedByToday(hint: String) {
         #expect(DueDateParser.parse(hint, relativeTo: anchor) == nil)
     }

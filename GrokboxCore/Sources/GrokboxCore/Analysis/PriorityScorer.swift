@@ -19,7 +19,9 @@ public enum DueDateParser {
         func addDays(_ n: Int) -> Date { endOfDay(calendar.date(byAdding: .day, value: n, to: anchor) ?? anchor) }
 
         // "9/12" is September or December depending on the sender.
-        if text.contains(/\d\/\d|\b\d{4}-\d/) { return nil }
+        if text.contains(/\d\/\d|\b\d{4}-\d|\b\d{1,2}-\d{1,2}-\d{2,4}\b/) { return nil }
+        // "18.09" is a date or a time, but "$5.10" and "5.10pm" are not dates.
+        if text.contains(/(?:^|[^\w$£€.,])(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])(?!\d|\s*(?:[ap]\.?m|hours|hrs|h)\b)/) { return nil }
         // The time of day is not used, and its digits are not days.
         text.replace(/\b\d{1,2}(?:[:.]\d\d)?\s*[ap]\.?m\b\.?|\b\d{1,2}[:.]\d\d\b(?:\s*(?:hours|hrs|h)\b)?/, with: " ")
         // "forty-five (45) days" says it twice; keep the digits.
@@ -155,8 +157,8 @@ public enum DueDateParser {
             + text.matches(of: monthFirst).map { (name: $0.1, day: $0.2, year: $0.3, range: $0.range) }
         guard let match = matches.first else { return .none }
         guard matches.count == 1, let index = months.firstIndex(of: String(match.name.prefix(3))), let day = Int(match.day),
-              !text[..<match.range.lowerBound].contains(/\d(?:st|nd|rd|th)?\s*(?:-|–|to|or|and)\s*$/),
-              !text[match.range.upperBound...].contains(/^\s*(?:-|–|to|or|and)\s*\d/) else { return .ambiguous }
+              !text[..<match.range.lowerBound].contains(/\d(?:st|nd|rd|th)?\s*(?:-|–|to|or|and|through|thru|&|\/|,)\s*$/),
+              !text[match.range.upperBound...].contains(/^\s*(?:-|–|to|or|and|through|thru|until|till|&|\/|,)\s*\d/) else { return .ambiguous }
         return .date(month: index + 1, day: day, year: match.year.flatMap { Int($0) }, range: match.range)
     }
 
