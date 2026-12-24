@@ -115,6 +115,90 @@ struct SweepSafetyTests {
         }
     }
 
+    /// Undo has to give back what was there before, so mail that was already
+    /// read must not be part of the record. The second half of the first
+    /// sender's mail is read on "another device" after the index ran: only the
+    /// server knows about it.
+    @Test(arguments: [true, false])
+    func undoingMarkReadLeavesMailThatWasAlreadyReadAlone(archive: Bool) async throws {
+        let (container, account, mailbox, basePlan) = try await setUp()
+        defer { DemoRegistry.shared.remove(account.id) }
+        var plan = basePlan
+        for index in plan.items.indices {
+            plan.items[index].markRead = true
+            plan.items[index].archive = archive
+        }
+        let box = plan.items[0].cluster.mailbox
+        let first = plan.items[0].cluster.pendingUIDs
+        try #require(first.count >= 2)
+        mailbox.store(in: box, uids: Set(first), add: false, flags: ["\\Seen"])
+        mailbox.store(in: box, uids: Set(first.suffix(first.count / 2)), add: true, flags: ["\\Seen"])
+        // Another sender with nothing unread at all: no action, no write.
+        let allRead = plan.items[1].cluster
+        mailbox.store(in: box, uids: Set(allRead.pendingUIDs), add: true, flags: ["\\Seen"])
+        let seen = { Set(mailbox.messages(in: box).filter { $0.flags.contains("\\Seen") }.map(\.uid)) }
+        let before = seen()
+
+        let executor = PlanExecutor(modelContext: container.mainContext)
+        await executor.apply(plan, to: account, recordRules: false, guarded: false)
+        guard case .finished = executor.phase else { Issue.record("sweep failed: \(executor.phase.label)"); return }
+        #expect(Set(plan.items.flatMap(\.cluster.pendingUIDs)).isSubset(of: seen()), "the sweep marked all of it read")
+
+        let marks = try container.mainContext.fetch(FetchDescriptor<CleanupAction>()).filter { $0.kind == .markRead }
+        #expect(!marks.contains { $0.senderAddress == allRead.address })
+        let recorded = marks.flatMap(\.uids)
+        #expect(before.isDisjoint(with: recorded))
+        if !archive { #expect(executor.lastOutcome.messages == recorded.count) }
+        for action in marks { await executor.undo(action, on: account) }
+        #expect(seen() == before)
+    }
+
+    private enum UnreadCheckFault: CaseIterable { case stop, refused, lostConnection }
+
+    /// The sweep asks which mail is unread before it marks any. Whatever goes
+    /// wrong there, nothing is marked read for that sender, and only a refusal
+    /// lets the sweep go on to the next one.
+    @Test(arguments: UnreadCheckFault.allCases)
+    private func aFailedUnreadCheckMarksNothing(fault: UnreadCheckFault) async throws {
+        let (container, account, mailbox, basePlan) = try await setUp()
+        defer { DemoRegistry.shared.remove(account.id) }
+        var plan = basePlan
+        try #require(plan.items.count >= 3)
+        for index in plan.items.indices {
+            plan.items[index].markRead = true
+            plan.items[index].archive = false
+            mailbox.store(in: plan.items[index].cluster.mailbox, uids: Set(plan.items[index].cluster.pendingUIDs), add: false, flags: ["\\Seen"])
+        }
+        let victim = plan.items[1].cluster
+        let executor = PlanExecutor(modelContext: container.mainContext)
+        mailbox.beforeUnreadCheck = { uids in
+            guard Set(uids) == Set(victim.pendingUIDs) else { return }
+            switch fault {
+            case .stop: await MainActor.run { executor.cancel() }
+            case .refused: throw IMAPError.commandFailed(command: "UID FETCH flags", response: "NO test refusal")
+            case .lostConnection: throw IMAPError.connectionClosed
+            }
+        }
+        await executor.apply(plan, to: account, recordRules: true, guarded: false)
+
+        let seen = Set(mailbox.messages(in: victim.mailbox).filter { $0.flags.contains("\\Seen") }.map(\.uid))
+        #expect(seen.isDisjoint(with: victim.pendingUIDs))
+        #expect(seen.isSuperset(of: plan.items[0].cluster.pendingUIDs))
+        #expect(RuleStore.all(in: container.mainContext)[victim.address] == nil)
+        let victimActions = try container.mainContext.fetch(FetchDescriptor<CleanupAction>()).filter { $0.senderAddress == victim.address }
+        #expect(victimActions.allSatisfy { !$0.isUndoable })
+        let later = plan.items.dropFirst(2).flatMap(\.cluster.pendingUIDs)
+        if fault == .refused {
+            #expect(seen.isSuperset(of: later), "the other senders still go through")
+            #expect(executor.lastOutcome.failedSenders == 1)
+            #expect(victimActions.first?.errorMessage?.contains("test refusal") == true)
+        } else {
+            #expect(seen.isDisjoint(with: later))
+            #expect(victimActions.isEmpty)
+        }
+        #expect(executor.lastOutcome.stopped == (fault == .stop))
+    }
+
     /// The record is saved before the command goes out. Until the server
     /// confirms, it must say so rather than look like a finished action. A
     /// label change stays undoable meanwhile, because putting it back is safe
