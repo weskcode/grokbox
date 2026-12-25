@@ -16,6 +16,8 @@ public protocol MailProvider: Sendable {
     func headers(from start: Int, to end: Int) async throws -> [FetchedHeader]
     func headers(uidsFrom start: UInt32) async throws -> [FetchedHeader]
     func flags(from start: Int, to end: Int) async throws -> [FlagUpdate]
+    /// Which of these messages the server has as unread right now.
+    func unreadUIDs(among uids: [UInt32]) async throws -> [UInt32]
     /// The message's MIME entity, cut short: its `Content-Type` and
     /// `Content-Transfer-Encoding` lines, a blank line, and the start of the
     /// body. Read with `BodyExtractor`; never stored.
@@ -110,6 +112,10 @@ public struct IMAPMailProvider: MailProvider {
 
     public func flags(from start: Int, to end: Int) async throws -> [FlagUpdate] {
         try await client.fetchFlags(from: start, to: end)
+    }
+
+    public func unreadUIDs(among uids: [UInt32]) async throws -> [UInt32] {
+        try await client.unreadUIDs(among: uids)
     }
 
     public func bodyExcerpt(uid: UInt32) async throws -> Data? {

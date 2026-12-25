@@ -2,17 +2,14 @@ import Foundation
 
 /// Turns the phrases a model extracts ("by Friday", "the 28th", "in 5 days")
 /// into dates. Deliberately conservative: an unparseable hint yields nil
-/// rather than a guess, because a wrong deadline is worse than none.
+/// rather than a guess, because a wrong deadline is worse than none. The same
+/// goes for a hint whose parts disagree ("Friday, not today").
 public enum DueDateParser {
-    public static func parse(_ hint: String?, relativeTo anchor: Date, calendar: Calendar = .current) -> Date? {
-        guard let raw = hint?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        let text = raw
-            .replacingOccurrences(of: "by ", with: "")
-            .replacingOccurrences(of: "before ", with: "")
-            .replacingOccurrences(of: "on ", with: "")
-            .replacingOccurrences(of: "until ", with: "")
-            .replacingOccurrences(of: "due ", with: "")
-            .trimmingCharacters(in: .whitespaces)
+    public static func parse(_ hint: String?, relativeTo anchor: Date, calendar userCalendar: Calendar = .current) -> Date? {
+        guard var text = hint?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        // Mail states Gregorian dates whatever calendar the reader's Mac uses.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = userCalendar.timeZone
 
         func endOfDay(_ date: Date) -> Date {
             var parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -21,11 +18,85 @@ public enum DueDateParser {
         }
         func addDays(_ n: Int) -> Date { endOfDay(calendar.date(byAdding: .day, value: n, to: anchor) ?? anchor) }
 
-        if text == "today" || text == "eod" || text.contains("end of day") || text.contains("end of the day") || text == "tonight" || text.contains("asap") {
-            return endOfDay(anchor)
+        // "9/12" is September or December depending on the sender.
+        if text.contains(/\d\/\d|\b\d{4}-\d|\b\d{1,2}-\d{1,2}-\d{2,4}\b/) { return nil }
+        // "18.09" is a date or a time, but "$5.10" and "5.10pm" are not dates.
+        if text.contains(/(?:^|[^\w$£€.,])(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])(?!\d|\s*(?:[ap]\.?m|hours|hrs|h)\b)/) { return nil }
+        // The time of day is not used, and its digits are not days.
+        text.replace(/\b\d{1,2}(?:[:.]\d\d)?\s*[ap]\.?m\b\.?|\b\d{1,2}[:.]\d\d\b(?:\s*(?:hours|hrs|h)\b)?/, with: " ")
+        // "forty-five (45) days" says it twice; keep the digits.
+        text.replace(/\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]\w+\s*(?=\(\d)/, with: "")
+        if isOffsetFromAnotherDate(text) { return nil }
+
+        // Each part that is read is taken out of the text, so that nothing is
+        // read twice. All the dates found have to be the same day.
+        var found: [Date] = []
+
+        // "in 5 days", "within 14 days", "in 2 weeks", "5 days from today"
+        if let (count, unit, range) = countedUnit(in: text) {
+            switch unit {
+            case "week": found.append(addDays(count * 7))
+            case "day": found.append(addDays(count))
+            default: found.append(calendar.date(byAdding: .hour, value: count, to: anchor) ?? anchor)
+            }
+            text.replaceSubrange(range, with: " ")
         }
-        if text == "tomorrow" || text.hasPrefix("tomorrow") { return addDays(1) }
-        if text.contains("end of week") || text.contains("end of the week") || text == "this week" || text.contains("week-end") || text.contains("weekend") {
+
+        // "sep 12", "12 september", "september 12th, 2027"
+        switch monthAndDay(in: text) {
+        case .none: break
+        case .ambiguous: return nil
+        case .date(let month, let day, let year, let range):
+            func date(in year: Int) -> Date? {
+                let parts = DateComponents(year: year, month: month, day: day)
+                return parts.isValidDate(in: calendar) ? calendar.date(from: parts) : nil
+            }
+            let thisYear = calendar.component(.year, from: anchor)
+            let upcoming = date(in: thisYear).flatMap { $0 >= calendar.startOfDay(for: anchor) ? $0 : nil }
+            guard let date = year.map(date(in:)) ?? upcoming ?? date(in: thisYear + 1) else { return nil }
+            found.append(endOfDay(date))
+            text.replaceSubrange(range, with: " ")
+        }
+
+        // "a week from today", "within a week of tomorrow", "not today"
+        if text.contains(/\b(?:after|from|not)\s+(?:today|tonight|tomorrow)\b|(?:^\s*|\b(?:day|week|month|hour)s?\s+)of\s+(?:today|tonight|tomorrow)\b/) { return nil }
+        if text.contains(/\b(?:today|tonight)\b/) { found.append(endOfDay(anchor)) }
+        if text.contains("tomorrow") { found.append(addDays(1)) }
+
+        let namesMonth = text.contains(/\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/)
+
+        // "the 28th", "28th", "the 5th"
+        if let day = ordinalDay(in: text) {
+            var parts = calendar.dateComponents([.year, .month], from: anchor)
+            parts.day = day
+            guard !namesMonth, parts.isValidDate(in: calendar), let thisMonth = calendar.date(from: parts) else { return nil }
+            let isPast = thisMonth < calendar.startOfDay(for: anchor)
+            guard let date = isPast ? calendar.date(byAdding: .month, value: 1, to: thisMonth) : thisMonth else { return nil }
+            found.append(endOfDay(date))
+        }
+
+        // Weekday names: "friday", "next monday", "thu"
+        let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+        let weekday = weekdays.firstIndex { name in
+            text.contains(name) || text.split(separator: " ").contains { $0.hasPrefix(name.prefix(3)) && $0.count <= 4 }
+        }.map { $0 + 1 }
+
+        if let date = found.first {
+            guard found.allSatisfy({ calendar.isDate($0, inSameDayAs: date) }) else { return nil }
+            if let weekday, calendar.component(.weekday, from: date) != weekday { return nil }
+            return date
+        }
+
+        if let weekday {
+            if text.contains("next week") {
+                let monday = next(weekday: 2, from: anchor, calendar: calendar, allowSameDay: false)
+                return endOfDay(next(weekday: weekday, from: monday, calendar: calendar, allowSameDay: true))
+            }
+            let target = next(weekday: weekday, from: anchor, calendar: calendar, allowSameDay: false)
+            return endOfDay(text.contains("next") ? (calendar.date(byAdding: .day, value: 7, to: target) ?? target) : target)
+        }
+
+        if text.contains("end of week") || text.contains("end of the week") || text.contains("this week") || text.contains("week-end") || text.contains("weekend") {
             return endOfDay(next(weekday: 6, from: anchor, calendar: calendar, allowSameDay: true))
         }
         if text.contains("next week") { return addDays(7) }
@@ -36,42 +107,9 @@ public enum DueDateParser {
             return calendar.date(from: parts).map(endOfDay)
         }
 
-        // "in 5 days", "within 14 days", "in 2 weeks", "5 days"
-        if let match = firstNumber(in: text) {
-            if text.contains("week") { return addDays(match * 7) }
-            if text.contains("day") { return addDays(match) }
-            if text.contains("hour") { return calendar.date(byAdding: .hour, value: match, to: anchor) }
-        }
-
-        // Weekday names: "friday", "next monday", "thu"
-        let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-        for (index, name) in weekdays.enumerated() {
-            if text.contains(name) || text.split(separator: " ").contains(where: { $0.hasPrefix(String(name.prefix(3))) && $0.count <= 4 }) {
-                let target = next(weekday: index + 1, from: anchor, calendar: calendar, allowSameDay: false)
-                return endOfDay(text.contains("next") ? (calendar.date(byAdding: .day, value: 7, to: target) ?? target) : target)
-            }
-        }
-
-        // "the 28th", "28th", "the 5th"
-        if let day = ordinalDay(in: text) {
-            var parts = calendar.dateComponents([.year, .month], from: anchor)
-            parts.day = day
-            guard let thisMonth = calendar.date(from: parts) else { return nil }
-            if thisMonth >= calendar.startOfDay(for: anchor) { return endOfDay(thisMonth) }
-            return calendar.date(byAdding: .month, value: 1, to: thisMonth).map(endOfDay)
-        }
-
-        // "sep 12", "12 september", "september 12th"
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        let year = calendar.component(.year, from: anchor)
-        let cleaned = text.replacingOccurrences(of: #"(\d+)(st|nd|rd|th)"#, with: "$1", options: .regularExpression)
-        for format in ["MMM d yyyy", "MMMM d yyyy", "d MMM yyyy", "d MMMM yyyy"] {
-            formatter.dateFormat = format
-            if let date = formatter.date(from: "\(cleaned) \(year)") {
-                return date < anchor ? calendar.date(byAdding: .year, value: 1, to: date).map(endOfDay) : endOfDay(date)
-            }
+        // Only when nothing unread is left that could be the real date.
+        if text.contains(/\b(?:eod|asap|end of (?:the )?day)\b/), !namesMonth, !text.contains(/\d|\b(?:days|weeks?|months?|years?)\b/) {
+            return endOfDay(anchor)
         }
         return nil
     }
@@ -83,11 +121,45 @@ public enum DueDateParser {
         return calendar.date(byAdding: .day, value: delta, to: date) ?? date
     }
 
-    private static func firstNumber(in text: String) -> Int? {
-        let words = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ten": 10, "fourteen": 14]
-        for (word, value) in words where text.split(separator: " ").contains(Substring(word)) { return value }
-        guard let range = text.range(of: #"\d+"#, options: .regularExpression) else { return nil }
-        return Int(text[range])
+    /// "5 days before October 10", "a week from Friday": neither the count nor
+    /// the named date is the deadline.
+    private static func isOffsetFromAnotherDate(_ text: String) -> Bool {
+        text.contains(/\b(?:day|week|month|hour)s?\s+(?:ago|before|prior|earlier|overdue|late)\b/)
+            || text.contains(/\b(?:day|week|month|hour)s?\s+(?:of|after|from|following)\s+(?:(?:the|next|this)\s+)?(?:\d|(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:the\s+)?\d)/)
+    }
+
+    /// A number and the unit it counts. They must be next to each other: in
+    /// "invoice 5, due Friday" the "day" is part of the weekday's name. A range
+    /// ("2-3 days") counts from its lower end. The caps keep a number taken
+    /// from someone's mail from overflowing, and "1700 hours" from counting.
+    private static func countedUnit(in text: String) -> (count: Int, unit: Substring, range: Range<String.Index>)? {
+        // "twenty-one" is not "one", and "1.5" is not "5".
+        if text.contains(/\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-](?:one|two|three|four|five|six|seven)\b/) { return nil }
+        let words: [Substring: Int] = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ten": 10, "fourteen": 14]
+        let pattern = /(?:^|[^\w.,])(\d+|one|two|three|four|five|six|seven|ten|fourteen)(?:\s*(?:-|–|to|or|and)\s*(?:\d+|one|two|three|four|five|six|seven|ten|fourteen))?\)?\+?(?:\s*\(\w+\))?[\s-]*(?:(?:business|working|calendar|full|more|short)\s+)*(day|week|hour)s?\b(?:\s+(?:from|of|after)\s+(?:today|now)\b)?/
+        guard let match = text.firstMatch(of: pattern), let count = words[match.1] ?? Int(match.1),
+              (1...(match.2 == "hour" ? 720 : 3_650)).contains(count) else { return nil }
+        return (count, match.2, match.range)
+    }
+
+    private enum MonthAndDay {
+        case none, ambiguous
+        case date(month: Int, day: Int, year: Int?, range: Range<String.Index>)
+    }
+
+    /// Ambiguous when the text has a range ("Sep 12-14"), two dates, or a month
+    /// between two numbers ("room 12 may 5").
+    private static func monthAndDay(in text: String) -> MonthAndDay {
+        let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        let monthFirst = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?\s*(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(20\d\d)\b)?/
+        let dayFirst = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s+be\b)|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:\.?,?\s*(20\d\d)\b)?/
+        let matches = text.matches(of: dayFirst).map { (name: $0.2, day: $0.1, year: $0.3, range: $0.range) }
+            + text.matches(of: monthFirst).map { (name: $0.1, day: $0.2, year: $0.3, range: $0.range) }
+        guard let match = matches.first else { return .none }
+        guard matches.count == 1, let index = months.firstIndex(of: String(match.name.prefix(3))), let day = Int(match.day),
+              !text[..<match.range.lowerBound].contains(/\d(?:st|nd|rd|th)?\s*(?:-|–|to|or|and|through|thru|&|\/|,)\s*$/),
+              !text[match.range.upperBound...].contains(/^\s*(?:-|–|to|or|and|through|thru|until|till|&|\/|,)\s*\d/) else { return .ambiguous }
+        return .date(month: index + 1, day: day, year: match.year.flatMap { Int($0) }, range: match.range)
     }
 
     private static func ordinalDay(in text: String) -> Int? {

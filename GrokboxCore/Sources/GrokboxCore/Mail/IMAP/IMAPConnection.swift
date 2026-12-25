@@ -130,6 +130,9 @@ actor IMAPConnection {
         if security.requiresLoopback && !isLoopback {
             throw IMAPError.insecureForRemoteHost
         }
+        guard let validPort = UInt16(exactly: port), validPort > 0, let nwPort = NWEndpoint.Port(rawValue: validPort) else {
+            throw IMAPError.connectionFailed("Invalid port \(port)")
+        }
         self.security = security
         if security.usesStartTLS {
             try await connectStream(host: host, port: port, acceptSelfSigned: security == .starttlsSelfSignedLoopback)
@@ -160,10 +163,6 @@ actor IMAPConnection {
             tcp.keepaliveIdle = 30
             tcp.keepaliveInterval = 10
             tcp.keepaliveCount = 3
-        }
-
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
-            throw IMAPError.connectionFailed("Invalid port \(port)")
         }
 
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: parameters)

@@ -192,12 +192,27 @@ public final class PlanExecutor {
                 var confirmed: [UInt32] = []
 
                 if item.markRead {
-                    let action = record(.markRead, for: item, uids: uids, account: account, uidValidity: openValidity)
-                    confirmed = await run(action) {
-                        try await provider.setFlags(uids: uids, .add, flags: ["\\Seen"])
-                        return nil
+                    // Undo clears \Seen from every UID on the record, so mail that
+                    // was already read must not be on it. Asked of the server,
+                    // because the index may predate reading done elsewhere.
+                    var unread: [UInt32] = []
+                    do {
+                        unread = try await provider.unreadUIDs(among: uids)
+                    } catch let error as IMAPError where error.isRefusal {
+                        // Like a refused write: this sender failed, the rest go on.
+                        let action = record(.markRead, for: item, uids: uids, account: account, uidValidity: openValidity)
+                        action.errorMessage = error.localizedDescription
+                        itemFailed = true
                     }
-                    itemFailed = itemFailed || action.errorMessage != nil
+                    try checkStopped(token)
+                    if !unread.isEmpty {
+                        let action = record(.markRead, for: item, uids: unread, account: account, uidValidity: openValidity)
+                        confirmed = await run(action) {
+                            try await provider.setFlags(uids: unread, .add, flags: ["\\Seen"])
+                            return nil
+                        }
+                        itemFailed = itemFailed || action.errorMessage != nil
+                    }
                 }
 
                 if item.archive {

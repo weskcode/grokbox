@@ -145,6 +145,47 @@ struct IMAPClientTests {
         #expect(sent.contains { $0.uppercased().contains("DELETED") } == false, "never sets \\Deleted")
     }
 
+    @Test func unreadUIDsAsksAboutTheGivenMessagesWithoutChangingThem() async throws {
+        let server = try FakeIMAPServer(script: [
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1\r\n{tag} OK\r\n"),
+            ("LOGIN", "{tag} OK\r\n"),
+            // 10 is read elsewhere mid-command, and 11 comes back without its flags.
+            ("UID FETCH 10:12 ", "* 1 FETCH (UID 10 FLAGS ())\r\n* 2 FETCH (UID 11 MODSEQ (77))\r\n* 1 FETCH (UID 10 FLAGS (\\Seen))\r\n* 3 FETCH (UID 12 FLAGS ())\r\n{tag} OK\r\n"),
+            // The last line is unsolicited news about a message nobody asked about.
+            ("UID FETCH", "* 1 FETCH (UID 10 FLAGS (\\Seen))\r\n* 2 FETCH (UID 11 FLAGS ())\r\n* 3 FETCH (UID 12 FLAGS (\\Flagged))\r\n* 9 FETCH (UID 90 FLAGS ())\r\n{tag} OK\r\n"),
+        ])
+        try await server.start()
+        defer { server.stop() }
+        let client = try await connectedClient(server)
+        let unread = try await client.unreadUIDs(among: [12, 10, 11, 13])
+        #expect(unread == [12, 11], "13 is gone from the server, so it is not unread")
+        #expect(server.commands.last == "UID FETCH 10:13 (UID FLAGS)")
+        #expect(try await client.unreadUIDs(among: [10, 11, 12]) == [12])
+        await client.abort()
+    }
+
+    @Test func aRefusedUnreadCheckIsAnErrorNotNothingUnread() async throws {
+        let server = try FakeIMAPServer(script: [
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1\r\n{tag} OK\r\n"),
+            ("LOGIN", "{tag} OK\r\n"),
+            ("UID FETCH", "* 1 FETCH (UID 10 FLAGS ())\r\n{tag} NO test refusal\r\n"),
+        ])
+        try await server.start()
+        defer { server.stop() }
+        let client = try await connectedClient(server)
+        let error = await #expect(throws: IMAPError.self) { try await client.unreadUIDs(among: [10, 11]) }
+        #expect(error?.isRefusal == true)
+        await client.abort()
+    }
+
+    @Test(arguments: [99_999, 65_536, 0, -1], [IMAPSecurity.tls, .starttls])
+    func aPortOutsideTheValidRangeIsAnErrorNotACrash(port: Int, security: IMAPSecurity) async {
+        let error = await #expect(throws: IMAPError.self) {
+            try await IMAPClient().connect(host: "127.0.0.1", port: port, security: security)
+        }
+        #expect(error?.localizedDescription.contains("\(port)") == true)
+    }
+
     @Test func uidSetsCompressRanges() {
         #expect(IMAPClient.uidSets([1, 2, 3, 5, 7, 8]) == ["1:3,5,7:8"])
         #expect(IMAPClient.uidSets([9]) == ["9"])

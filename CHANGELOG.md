@@ -90,6 +90,19 @@ All notable changes to Grokbox are recorded here. The format follows
 - Continuous integration on GitHub Actions (macOS 26).
 
 ### Fixed
+- Deadlines were wrong when a phrase carried a time or a full date. "By Friday
+  5pm" was read as five days from now, because the "day" in "Friday" was taken
+  as a unit, and "October 5th" as the 5th of this month. A number now counts
+  days, weeks or hours only when it sits next to that word, and a stated date
+  is used over a weekday name when the two agree. When they disagree, or the
+  phrase counts from some other date ("5 days before October 10"), there is no
+  deadline. Mail already analysed keeps the date it was given.
+- Undoing "Mark read" also marked mail unread that you had read before the
+  sweep. The sweep now asks the server which messages are unread, and marks
+  and records only those. Sweeps made before this version still undo the old
+  way.
+- A port above 65535 crashed the app while adding an account. It now says the
+  port is invalid.
 - Removing an account left its sweep rules behind. Rules are global on
   purpose, but a rule about a sender no remaining account receives from is
   dead weight, and sweep rules from a removed demo mailbox stayed live against

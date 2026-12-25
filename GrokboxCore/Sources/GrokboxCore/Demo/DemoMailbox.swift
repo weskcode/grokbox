@@ -44,6 +44,14 @@ public final class DemoMailbox: @unchecked Sendable {
     }
     private var writeHook: (@Sendable (Write) async throws -> Void)?
 
+    /// Test hook, nil in the app: runs before the provider answers which
+    /// messages are unread.
+    var beforeUnreadCheck: (@Sendable ([UInt32]) async throws -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return unreadHook }
+        set { lock.lock(); unreadHook = newValue; lock.unlock() }
+    }
+    private var unreadHook: (@Sendable ([UInt32]) async throws -> Void)?
+
     /// Test hook, nil in the app: runs before the provider opens a mailbox.
     var beforeOpen: (@Sendable (String) async throws -> Void)? {
         get { lock.lock(); defer { lock.unlock() }; return openHook }
@@ -288,6 +296,12 @@ public struct DemoMailProvider: MailProvider {
 
     public func flags(from start: Int, to end: Int) async throws -> [FlagUpdate] {
         mailbox.flags(in: try requireSelected(), from: start, to: end)
+    }
+
+    public func unreadUIDs(among uids: [UInt32]) async throws -> [UInt32] {
+        try await mailbox.beforeUnreadCheck?(uids)
+        let unread = Set(mailbox.messages(in: try requireSelected()).filter { !$0.flags.contains("\\Seen") }.map(\.uid))
+        return uids.filter(unread.contains)
     }
 
     public func bodyExcerpt(uid: UInt32) async throws -> Data? {

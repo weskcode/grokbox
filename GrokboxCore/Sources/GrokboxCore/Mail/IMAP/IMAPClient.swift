@@ -317,6 +317,25 @@ public actor IMAPClient {
         return result.untagged.compactMap { IMAPResponseParser.parseFlagsLine($0.text) }
     }
 
+    /// Which of these messages the server has as unread right now. Read-only,
+    /// and a message the server no longer has is not in the answer.
+    public func unreadUIDs(among uids: [UInt32]) async throws -> [UInt32] {
+        var unread = Set<UInt32>()
+        for chunk in Self.uidChunks(uids) {
+            let result = try await execute("UID FETCH \(Self.uidSet(chunk)) (UID FLAGS)")
+            guard result.isOK else {
+                throw IMAPError.commandFailed(command: "UID FETCH flags", response: result.completionDetail)
+            }
+            // A line without FLAGS says nothing about \Seen, and a later line
+            // about the same message is the newer news.
+            for line in result.untagged where line.text.contains("FLAGS (") {
+                guard let update = IMAPResponseParser.parseFlagsLine(line.text) else { continue }
+                if update.isUnread { unread.insert(update.uid) } else { unread.remove(update.uid) }
+            }
+        }
+        return uids.filter(unread.contains)
+    }
+
     /// Fetches a message's MIME entity without marking it read: its own
     /// `Content-Type` and `Content-Transfer-Encoding` lines, a blank line,
     /// then the first `maxBytes` of its body. The header lines are what say
