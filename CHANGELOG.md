@@ -90,6 +90,10 @@ All notable changes to Grokbox are recorded here. The format follows
 - Continuous integration on GitHub Actions (macOS 26).
 
 ### Fixed
+- A sender can no longer insert the exact markers that separate an email from
+  the reading model's instructions. A marker split around another one used to
+  survive the cleanup, and the sender's name, address and subject were not
+  cleaned at all.
 - Deadlines were wrong when a phrase carried a time or a full date. "By Friday
   5pm" was read as five days from now, because the "day" in "Friday" was taken
   as a unit, and "October 5th" as the 5th of this month. A number now counts
