@@ -25,25 +25,32 @@ public struct ReadRequest: Sendable {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
-        // The body is written by the sender, who may be hostile. It goes
-        // between markers the sender cannot forge, so the model can tell the
-        // email apart from its instructions (GB-029).
-        let fenced = bodyExcerpt
-            .replacingOccurrences(of: Self.bodyStart, with: "")
-            .replacingOccurrences(of: Self.bodyEnd, with: "")
-        return """
+        let header = """
         From: \(senderName) <\(senderAddress)>\(senderIsKnownContact ? " (someone the reader has written to before)" : "")
         Date: \(formatter.string(from: receivedAt))
         Subject: \(subject)
+        """
+        // The sender may be hostile. The body goes between markers that appear
+        // nowhere else in this text, so the model can tell the email apart
+        // from its instructions (GB-029).
+        return """
+        \(Self.withoutMarkers(header))
 
         \(Self.bodyStart)
-        \(fenced)
+        \(Self.withoutMarkers(bodyExcerpt))
         \(Self.bodyEnd)
         """
     }
 
     static let bodyStart = "<<<EMAIL BODY"
     static let bodyEnd = "EMAIL BODY>>>"
+
+    private static func withoutMarkers(_ text: String) -> String {
+        // The replacement keeps the text on either side from joining into a new marker.
+        [bodyStart, bodyEnd].reduce(text) {
+            $0.replacingOccurrences(of: $1, with: "[removed]", options: .literal)
+        }
+    }
 }
 
 /// What the reader would have to do, if anything.
