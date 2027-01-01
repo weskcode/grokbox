@@ -87,8 +87,10 @@ public struct MoveResult: Sendable, Equatable {
     /// UIDs the moved messages now have in the target mailbox, in the order the
     /// server listed them. Nil when the server gave no COPYUID.
     public var targetUIDs: [UInt32]?
-    public init(targetUIDValidity: UInt32? = nil, targetUIDs: [UInt32]? = nil) {
-        self.targetUIDValidity = targetUIDValidity; self.targetUIDs = targetUIDs
+    /// The UID each of those had before. A message that had already left is not here.
+    public var sourceUIDs: [UInt32]?
+    public init(targetUIDValidity: UInt32? = nil, targetUIDs: [UInt32]? = nil, sourceUIDs: [UInt32]? = nil) {
+        self.targetUIDValidity = targetUIDValidity; self.targetUIDs = targetUIDs; self.sourceUIDs = sourceUIDs
     }
 }
 
@@ -328,8 +330,9 @@ public actor IMAPClient {
             }
             // A line without FLAGS says nothing about \Seen, and a later line
             // about the same message is the newer news.
-            for line in result.untagged where line.text.contains("FLAGS (") {
-                guard let update = IMAPResponseParser.parseFlagsLine(line.text) else { continue }
+            for line in result.untagged {
+                guard IMAPResponseParser.scanDelimited(after: "FLAGS (", until: ")", in: line.text) != nil,
+                      let update = IMAPResponseParser.parseFlagsLine(line.text) else { continue }
                 if update.isUnread { unread.insert(update.uid) } else { unread.remove(update.uid) }
             }
         }
@@ -349,7 +352,7 @@ public actor IMAPClient {
         guard result.isOK else {
             throw IMAPError.commandFailed(command: "UID FETCH body", response: result.completionDetail)
         }
-        guard let line = result.untagged.first(where: { $0.text.contains(" FETCH ") }) else { return nil }
+        guard let line = result.untagged.first(where: { $0.text.localizedCaseInsensitiveContains(" FETCH ") }) else { return nil }
         let sections = IMAPResponseParser.literalSections(line)
         guard let text = sections.first(where: { $0.name.hasPrefix("BODY[TEXT]") })?.data else { return nil }
         var header = sections.first(where: { $0.name.hasPrefix("BODY[HEADER.FIELDS") })?.data ?? Data()
@@ -442,10 +445,12 @@ public actor IMAPClient {
     /// RFC 6851 `UID MOVE`. Used only on non-Gmail servers that advertise it.
     /// `UID MOVE`. Returns the messages' UIDs in the target mailbox when the
     /// server reports them (`[COPYUID validity src dst]`, RFC 4315), which is
-    /// what makes a move undoable. Nil when the server did not say.
+    /// what makes a move undoable. They are in ascending order of the UIDs the
+    /// messages had before. Nil when the server did not say.
     @discardableResult
     public func move(uids: [UInt32], to mailbox: String) async throws -> MoveResult {
         var newUIDs: [UInt32] = []
+        var oldUIDs: [UInt32] = []
         var validity: UInt32?
         var complete = true
         var applied: [UInt32] = []
@@ -460,6 +465,7 @@ public actor IMAPClient {
                 if let parsed = candidates.lazy.compactMap(IMAPResponseParser.parseCopyUID).first {
                     validity = parsed.validity
                     newUIDs.append(contentsOf: parsed.destination)
+                    oldUIDs.append(contentsOf: parsed.source)
                 } else {
                     complete = false
                 }
@@ -468,10 +474,10 @@ public actor IMAPClient {
                 let refused = (error as? IMAPError)?.isRefusal == true
                 if refused, applied.isEmpty { throw error }
                 throw PartialWriteError(applied: applied, unsure: refused ? [] : chunk, reason: error.localizedDescription,
-                                        moved: MoveResult(targetUIDValidity: validity, targetUIDs: complete ? newUIDs : nil))
+                                        moved: MoveResult(targetUIDValidity: validity, targetUIDs: complete ? newUIDs : nil, sourceUIDs: complete ? oldUIDs : nil))
             }
         }
-        return MoveResult(targetUIDValidity: validity, targetUIDs: complete ? newUIDs : nil)
+        return MoveResult(targetUIDValidity: validity, targetUIDs: complete ? newUIDs : nil, sourceUIDs: complete ? oldUIDs : nil)
     }
 
     public func createMailbox(_ name: String) async throws {

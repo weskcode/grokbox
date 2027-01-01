@@ -59,6 +59,14 @@ public final class DemoMailbox: @unchecked Sendable {
     }
     private var openHook: (@Sendable (String) async throws -> Void)?
 
+    /// Test hook, true in the app: a server without UIDPLUS moves mail but
+    /// never says which UIDs it was given.
+    var reportsNewUIDs: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return newUIDsReported }
+        set { lock.lock(); newUIDsReported = newValue; lock.unlock() }
+    }
+    private var newUIDsReported = true
+
     public init(persona: DemoPersona, flavor: Flavor = .gmail) {
         self.persona = persona
         self.flavor = flavor
@@ -326,8 +334,11 @@ public struct DemoMailProvider: MailProvider {
     @discardableResult
     public func move(uids: [UInt32], to target: String) async throws -> MoveResult {
         try await mailbox.beforeWrite?(.init(operation: "MOVE", uids: uids, values: [target]))
-        let assigned = mailbox.move(from: try requireSelected(), uids: Set(uids), to: target)
-        return MoveResult(targetUIDValidity: mailbox.uidValidity, targetUIDs: assigned)
+        let source = try requireSelected()
+        let present = mailbox.messages(in: source).map(\.uid).filter(Set(uids).contains)
+        let assigned = mailbox.move(from: source, uids: Set(uids), to: target)
+        guard mailbox.reportsNewUIDs else { return MoveResult(targetUIDValidity: nil, targetUIDs: nil) }
+        return MoveResult(targetUIDValidity: mailbox.uidValidity, targetUIDs: assigned, sourceUIDs: present)
     }
 
     public func ensureMailbox(_ name: String) async throws { mailbox.create(name) }

@@ -46,14 +46,19 @@ enum IMAPResponseParser {
 
     // MARK: - COPYUID (RFC 4315)
 
-    /// `a5 OK [COPYUID 1725000000 10,12:14 301:303] Success` → validity and the
-    /// destination UIDs, expanded in order.
-    static func parseCopyUID(_ text: String) -> (validity: UInt32, destination: [UInt32])? {
-        guard let open = text.range(of: "[COPYUID ") else { return nil }
+    /// `a5 OK [COPYUID 1725000000 10,12:14 301:304] Success` → validity, the UIDs
+    /// the messages had, ascending, and the UID each one has now. The server may
+    /// list the messages in any order; the two sets correspond by position.
+    static func parseCopyUID(_ text: String) -> (validity: UInt32, source: [UInt32], destination: [UInt32])? {
+        guard let open = text.range(of: "[COPYUID ", options: .caseInsensitive) else { return nil }
         guard let close = text[open.upperBound...].firstIndex(of: "]") else { return nil }
         let parts = text[open.upperBound..<close].split(separator: " ")
         guard parts.count == 3, let validity = UInt32(parts[0]) else { return nil }
-        return (validity, expandUIDSet(String(parts[2])))
+        let source = expandUIDSet(String(parts[1]))
+        let destination = expandUIDSet(String(parts[2]))
+        guard source.count == destination.count, Set(source).count == source.count else { return nil }
+        let pairs = zip(source, destination).sorted { $0.0 < $1.0 }
+        return (validity, pairs.map(\.0), pairs.map(\.1))
     }
 
     /// `10,12:14` → `[10, 12, 13, 14]`.
@@ -76,7 +81,7 @@ enum IMAPResponseParser {
     /// string or NIL instead of a literal is simply absent.
     static func literalSections(_ line: IMAPLine) -> [(name: String, data: Data)] {
         let pattern = #"(BODY\[[^\]]*\](?:<\d+>)?) \{\d+\+?\}"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
         let text = line.text as NSString
         let names = regex.matches(in: line.text, range: NSRange(location: 0, length: text.length))
             .map { text.substring(with: $0.range(at: 1)).uppercased() }
@@ -101,19 +106,19 @@ enum IMAPResponseParser {
 
     /// `* OK [UIDVALIDITY 1725000000] UIDs valid`
     static func parseUIDValidity(_ text: String) -> UInt32? {
-        guard let range = text.range(of: "[UIDVALIDITY ") else { return nil }
+        guard let range = text.range(of: "[UIDVALIDITY ", options: .caseInsensitive) else { return nil }
         let digits = text[range.upperBound...].prefix { $0.isNumber }
         return UInt32(digits)
     }
 
     /// `X-GM-LABELS (\Inbox "Grokbox/Swept" \Important)` → the labels.
     static func parseGmailLabels(in text: String) -> [String]? {
-        guard let start = text.range(of: "X-GM-LABELS (") else { return nil }
+        guard let list = tail(after: "X-GM-LABELS (", in: text) else { return nil }
         var labels: [String] = []
         var current = ""
         var inQuotes = false
         var escaped = false
-        for char in text[start.upperBound...] {
+        for char in list {
             if escaped { current.append(char); escaped = false; continue }
             if char == "\\" && inQuotes { escaped = true; continue }
             if char == "\"" { inQuotes.toggle(); continue }
@@ -131,7 +136,7 @@ enum IMAPResponseParser {
 
     /// `* 12 FETCH (UID 340 FLAGS (\Seen) X-GM-LABELS (\Inbox))` — no literal.
     static func parseFlagsLine(_ text: String) -> FlagUpdate? {
-        guard text.hasPrefix("* "), text.contains(" FETCH ") else { return nil }
+        guard text.hasPrefix("* "), text.localizedCaseInsensitiveContains(" FETCH ") else { return nil }
         guard let uid = scanUInt32(after: "UID ", in: text), uid > 0 else { return nil }
         let flags = scanDelimited(after: "FLAGS (", until: ")", in: text) ?? ""
         return FlagUpdate(
@@ -155,7 +160,7 @@ enum IMAPResponseParser {
     /// followed by the 87-byte header block in `line.literals[0]`.
     static func parseFetchLine(_ line: IMAPLine) -> FetchedHeader? {
         let text = line.text
-        guard text.hasPrefix("* "), text.contains(" FETCH ") else { return nil }
+        guard text.hasPrefix("* "), text.localizedCaseInsensitiveContains(" FETCH ") else { return nil }
         guard let headerData = line.literals.first else { return nil }
 
         let uid = scanUInt32(after: "UID ", in: text) ?? 0
@@ -195,17 +200,46 @@ enum IMAPResponseParser {
 
     // MARK: - Scanning helpers
 
-    static func scanUInt32(after prefix: String, in text: String) -> UInt32? {
-        guard let range = text.range(of: prefix) else { return nil }
-        let digits = text[range.upperBound...].prefix { $0.isNumber }
-        return UInt32(digits)
+    static func scanUInt32(after item: String, in text: String) -> UInt32? {
+        guard let tail = tail(after: item, in: text) else { return nil }
+        return UInt32(tail.prefix { $0.isNumber })
     }
 
-    static func scanDelimited(after prefix: String, until terminator: Character, in text: String) -> String? {
-        guard let range = text.range(of: prefix) else { return nil }
-        let tail = text[range.upperBound...]
+    static func scanDelimited(after item: String, until terminator: Character, in text: String) -> String? {
+        guard let tail = tail(after: item, in: text) else { return nil }
         guard let end = tail.firstIndex(of: terminator) else { return nil }
         return String(tail[..<end])
+    }
+
+    /// What follows a data item of a FETCH response. Item names may come in any
+    /// case, so only the response's own list counts: a Gmail label can hold the
+    /// same letters ("Fluid 5"), and reading a UID out of one would act on the
+    /// wrong message.
+    private static func tail(after item: String, in text: String) -> Substring? {
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var previous: Character = " "
+        for index in text.indices {
+            let character = text[index]
+            if depth == 1, !quoted, previous == "(" || previous == " ",
+               let match = text.range(of: item, options: [.caseInsensitive, .anchored], range: index..<text.endIndex) {
+                return text[match.upperBound...]
+            }
+            if escaped {
+                escaped = false
+            } else if quoted, character == "\\" {
+                escaped = true
+            } else if character == "\"" {
+                quoted.toggle()
+            } else if !quoted, character == "(" {
+                depth += 1
+            } else if !quoted, character == ")" {
+                depth -= 1
+            }
+            previous = character
+        }
+        return nil
     }
 
     // MARK: - Dates

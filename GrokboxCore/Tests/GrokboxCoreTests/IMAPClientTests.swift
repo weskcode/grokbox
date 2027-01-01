@@ -164,6 +164,19 @@ struct IMAPClientTests {
         await client.abort()
     }
 
+    @Test func unreadUIDsReadsFlagsInAnyCase() async throws {
+        let server = try FakeIMAPServer(script: [
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1\r\n{tag} OK\r\n"),
+            ("LOGIN", "{tag} OK\r\n"),
+            ("UID FETCH", "* 2 FETCH (UID 2 flags ())\r\n* 3 FETCH (UID 3 FLAGS ())\r\n* 3 FETCH (UID 3 flags (\\Seen))\r\n{tag} OK\r\n"),
+        ])
+        try await server.start()
+        defer { server.stop() }
+        let client = try await connectedClient(server)
+        #expect(try await client.unreadUIDs(among: [2, 3]) == [2])
+        await client.abort()
+    }
+
     @Test func aRefusedUnreadCheckIsAnErrorNotNothingUnread() async throws {
         let server = try FakeIMAPServer(script: [
             ("CAPABILITY", "* CAPABILITY IMAP4rev1\r\n{tag} OK\r\n"),
@@ -248,6 +261,20 @@ extension IMAPClientTests {
         await client.logout()
     }
 
+    @Test func aMoveNamesOnlyTheMailTheServerMoved() async throws {
+        let server = try FakeIMAPServer(script: partialScript(
+            ("UID MOVE 1:500 ", "{tag} OK [COPYUID 7 1:499 1001:1499] Moved\r\n"),
+            ("UID MOVE 501 ", "{tag} OK [COPYUID 7 501 1500] Moved\r\n")))
+        try await server.start()
+        defer { server.stop() }
+        let client = try await connectedClient(server)
+
+        let moved = try await client.move(uids: Array(1...501), to: "Grokbox/Promotions")
+        #expect(moved.sourceUIDs == Array(1...499) + [501], "message 500 was already gone")
+        #expect(moved.targetUIDs == Array(1001...1500))
+        await client.logout()
+    }
+
     @Test func aMoveThatFailsPartwayKeepsTheNewUIDsItWasGiven() async throws {
         let server = try FakeIMAPServer(script: partialScript(
             ("UID MOVE 1:500 ", "{tag} OK [COPYUID 7 1:500 1001:1500] Moved\r\n"),
@@ -262,6 +289,7 @@ extension IMAPClientTests {
         } catch let partial as PartialWriteError {
             #expect(partial.applied == Array(1...500))
             #expect(partial.moved?.targetUIDs == Array(1001...1500))
+            #expect(partial.moved?.sourceUIDs == partial.applied)
             #expect(partial.moved?.targetUIDValidity == 7)
         }
         await client.logout()

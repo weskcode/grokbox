@@ -194,6 +194,13 @@ public final class CleanupAction {
         set { kindRaw = newValue.rawValue }
     }
 
+    /// For a MOVE: each message's UID here, and the one it was given in
+    /// `targetMailbox`. The server's answer is in ascending order of the UIDs
+    /// here; a message it never confirmed is not in the result.
+    var movedUIDs: [UInt32: UInt32] {
+        Dictionary(zip(uids.sorted(), targetUIDs), uniquingKeysWith: { first, _ in first })
+    }
+
     public var isUndone: Bool { undoneAt != nil }
     public var messageCount: Int { uids.count }
 
