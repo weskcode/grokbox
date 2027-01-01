@@ -43,7 +43,17 @@ struct ListAndCopyUIDParsingTests {
         #expect(parsed.validity == 1_725_000_000)
         #expect(parsed.destination == [301, 302, 303, 304])
         #expect(IMAPResponseParser.parseCopyUID("a5 OK Success") == nil)
+        #expect(IMAPResponseParser.parseCopyUID("a5 ok [copyuid 7 10 301] done")?.destination == [301])
+        #expect(IMAPResponseParser.parseUIDValidity("* ok [uidvalidity 7] valid") == 7)
         #expect(IMAPResponseParser.expandUIDSet("7") == [7])
+    }
+
+    @Test func copyUIDPairsEachMessageWithItsNewUIDWhateverTheOrder() throws {
+        let parsed = try #require(IMAPResponseParser.parseCopyUID("a5 OK [COPYUID 7 14,10,12:13 301,302,303:304] Success"))
+        #expect(parsed.source == [10, 12, 13, 14])
+        #expect(parsed.destination == [302, 303, 304, 301])
+        #expect(IMAPResponseParser.parseCopyUID("a5 OK [COPYUID 7 10,12 301] Success") == nil, "no way to tell which one moved")
+        #expect(IMAPResponseParser.parseCopyUID("a5 OK [COPYUID 7 10,10 301:302] Success") == nil, "one message cannot have two new UIDs")
     }
 }
 

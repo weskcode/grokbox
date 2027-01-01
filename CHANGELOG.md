@@ -101,6 +101,14 @@ All notable changes to Grokbox are recorded here. The format follows
   sweep. The sweep now asks the server which messages are unread, and marks
   and records only those. Sweeps made before this version still undo the old
   way.
+- Undoing "Mark read" did nothing, and said it had worked, when the same sweep
+  had also moved the mail. It now marks the mail unread where it is, before or
+  after the move is undone, and says so when the server never told Grokbox
+  where the mail went, or when the mail is no longer where Grokbox left it.
+- When the server refused the check for unread mail, the sweep still moved that
+  sender's mail. It now leaves it where it is and reports the failure.
+- The sweep's safety check could read the details of a message in another
+  folder that had the same number, and so move a flagged message.
 - A port above 65535 crashed the app while adding an account. It now says the
   port is invalid.
 - Removing an account left its sweep rules behind. Rules are global on

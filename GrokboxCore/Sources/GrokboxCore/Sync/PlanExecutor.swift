@@ -170,7 +170,7 @@ public final class PlanExecutor {
                 // Message-level safety net over the sender-level decision.
                 _ = keepTransactional
                 let verdict = guarded
-                    ? SweepGuard.check(facts(for: item.cluster.pendingUIDs, in: account), policy: policy)
+                    ? SweepGuard.check(facts(for: item.cluster.pendingUIDs, in: account, mailbox: item.cluster.mailbox), policy: policy)
                     : SweepGuard.Verdict(allowed: item.cluster.pendingUIDs, held: [])
                 let uids = verdict.allowed
                 heldTotal += verdict.held.count
@@ -189,6 +189,7 @@ public final class PlanExecutor {
                 }
 
                 var itemFailed = false
+                var checkRefused = false
                 var confirmed: [UInt32] = []
 
                 if item.markRead {
@@ -203,6 +204,7 @@ public final class PlanExecutor {
                         let action = record(.markRead, for: item, uids: uids, account: account, uidValidity: openValidity)
                         action.errorMessage = error.localizedDescription
                         itemFailed = true
+                        checkRefused = true
                     }
                     try checkStopped(token)
                     if !unread.isEmpty {
@@ -215,7 +217,7 @@ public final class PlanExecutor {
                     }
                 }
 
-                if item.archive {
+                if item.archive, !checkRefused {
                     try checkStopped(token)
                     confirmed = []
                     switch item.disposition {
@@ -282,7 +284,7 @@ public final class PlanExecutor {
                         confirmed = await run(archive) { try await provider.move(uids: uids, to: target) }
                         itemFailed = itemFailed || archive.errorMessage != nil
                     }
-                    if !confirmed.isEmpty { markSwept(uids: confirmed, in: account, swept: true, address: item.cluster.address) }
+                    if !confirmed.isEmpty { markSwept(uids: confirmed, in: account, mailbox: item.cluster.mailbox, swept: true, address: item.cluster.address) }
                 }
 
                 // The unsubscribe goes last, and only if the sweep itself
@@ -370,6 +372,7 @@ public final class PlanExecutor {
     public func undo(_ action: CleanupAction, on account: MailAccount) async {
         guard !phase.isRunning, action.isUndoable, !action.isUndone else { return }
         phase = .undoing
+        var missing = 0
         do {
             let provider = try await MailProviderFactory.connect(to: account)
             activeProvider = provider
@@ -387,20 +390,18 @@ public final class PlanExecutor {
                     throw IMAPError.commandFailed(command: "UNDO", response: "Grokbox has no record of where these messages went, so it can't bring them back.")
                 }
                 let status = try await provider.openReadWrite(target)
-                if let live = status.uidValidity, action.targetUIDValidity != 0, live != action.targetUIDValidity {
-                    throw IMAPError.mailboxChanged
-                }
-                try await provider.move(uids: action.targetUIDs, to: action.mailbox)
-                markSwept(uids: action.uids, in: account, swept: false, address: action.senderAddress)
+                try guardTarget(status, of: action)
+                let back = try await provider.move(uids: action.targetUIDs, to: action.mailbox)
+                missing = back.sourceUIDs.map { action.targetUIDs.count - $0.count } ?? 0
+                followMarkReads(back, undoing: action)
+                markSwept(uids: action.uids, in: account, mailbox: action.mailbox, swept: false, address: action.senderAddress)
             case .archive:
                 let status = try await provider.openReadWrite(action.mailbox)
                 try guardUndo(status, action: action, account: account)
                 try await provider.setGmailLabels(uids: action.uids, .add, labels: ["\\Inbox"])
-                markSwept(uids: action.uids, in: account, swept: false, address: action.senderAddress)
+                markSwept(uids: action.uids, in: account, mailbox: action.mailbox, swept: false, address: action.senderAddress)
             case .markRead:
-                let status = try await provider.openReadWrite(action.mailbox)
-                try guardUndo(status, action: action, account: account)
-                try await provider.setFlags(uids: action.uids, .remove, flags: ["\\Seen"])
+                missing = try await markUnread(action, account: account, provider: provider)
             case .label:
                 let status = try await provider.openReadWrite(action.mailbox)
                 try guardUndo(status, action: action, account: account)
@@ -410,9 +411,86 @@ public final class PlanExecutor {
             }
             action.undoneAt = Date()
             try modelContext.save()
-            phase = .finished("Undid \(action.kind.label.lowercased()) for \(action.senderName)")
+            let missingNote = missing > 0 ? "; \(missing.formatted()) \(missing == 1 ? "message is" : "messages are") no longer where Grokbox left them" : ""
+            phase = .finished("Undid \(action.kind.label.lowercased()) for \(action.senderName)\(missingNote)")
         } catch {
             phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// A sweep marks mail read and then moves it, and a move gives every message
+    /// a new UID in another mailbox. Clears `\Seen` wherever each message is now.
+    /// A server accepts a change to a UID it no longer has, so every write is
+    /// checked. Returns how many messages were not found.
+    private func markUnread(_ action: CleanupAction, account: MailAccount, provider: any MailProvider) async throws -> Int {
+        var here = Set(action.uids)
+        let total = here.count
+        var missing = 0
+        var elsewhere: [(move: CleanupAction, uids: [UInt32])] = []
+        var unplaced = Set<UInt32>()
+        for move in try laterMoves(of: action) {
+            let found = move.movedUIDs.filter { here.contains($0.key) }
+            if !found.isEmpty { elsewhere.append((move, found.values.sorted())) }
+            here.subtract(found.keys)
+            unplaced.subtract(found.keys)
+            unplaced.formUnion(here.intersection(move.uids))
+        }
+        for (move, uids) in elsewhere {
+            guard let target = move.targetMailbox else { continue }
+            let status = try await provider.openReadWrite(target)
+            try guardTarget(status, of: move)
+            try await provider.setFlags(uids: uids, .remove, flags: ["\\Seen"])
+            missing += uids.count - (try await provider.unreadUIDs(among: uids).count)
+        }
+        if !here.isEmpty {
+            let status = try await provider.openReadWrite(action.mailbox)
+            try guardUndo(status, action: action, account: account)
+            try await provider.setFlags(uids: here.sorted(), .remove, flags: ["\\Seen"])
+            let unread = Set(try await provider.unreadUIDs(among: here.sorted()))
+            missing += here.count - unread.count
+        }
+        guard missing < total else {
+            guard unplaced.isEmpty else {
+                throw IMAPError.commandFailed(command: "UNDO", response: "These messages were moved, and Grokbox has no record of where they went, so it can't mark them unread.")
+            }
+            throw IMAPError.commandFailed(command: "UNDO", response: "These messages are no longer where Grokbox left them, so it can't mark them unread.")
+        }
+        return missing
+    }
+
+    /// Moves out of the mailbox `action` worked in, made since and still standing.
+    private func laterMoves(of action: CleanupAction) throws -> [CleanupAction] {
+        let accountID = action.accountID, mailbox = action.mailbox, since = action.performedAt, validity = action.uidValidity
+        return try modelContext.fetch(FetchDescriptor<CleanupAction>(predicate: #Predicate {
+            $0.accountID == accountID && $0.mailbox == mailbox && $0.uidValidity == validity
+                && $0.performedAt >= since && $0.targetMailbox != nil && $0.undoneAt == nil
+        }, sortBy: [SortDescriptor(\.performedAt)]))
+    }
+
+    /// Mail that comes back from a move has new UIDs again. Points the mark-read
+    /// records at them, so undoing those still finds the messages.
+    private func followMarkReads(_ back: MoveResult, undoing move: CleanupAction) {
+        let accountID = move.accountID, mailbox = move.mailbox, before = move.performedAt, validity = move.uidValidity
+        let markRead = ActionKind.markRead.rawValue
+        let records = (try? modelContext.fetch(FetchDescriptor<CleanupAction>(predicate: #Predicate {
+            $0.accountID == accountID && $0.mailbox == mailbox && $0.uidValidity == validity
+                && $0.kindRaw == markRead && $0.performedAt <= before && $0.undoneAt == nil
+        }))) ?? []
+        let moved = move.movedUIDs
+        let newUID = Dictionary(zip(back.sourceUIDs ?? [], back.targetUIDs ?? []), uniquingKeysWith: { first, _ in first })
+        for record in records where record.isUndoable && record.uids.contains(where: { moved[$0] != nil }) {
+            if newUID.isEmpty {
+                record.isUndoable = false
+                record.errorMessage = "The server didn't say where these messages are now, so Grokbox can't mark them unread again."
+            } else if back.targetUIDValidity != validity, record.uids.contains(where: { moved[$0].flatMap { newUID[$0] } == nil }) {
+                // One record holds one UIDVALIDITY, and these UIDs now need two.
+                record.isUndoable = false
+                record.errorMessage = "The mailbox was renumbered, so Grokbox can't mark these messages unread again."
+            } else {
+                // A message that did not come back keeps its old UID, so undo counts it as missing.
+                record.uids = record.uids.map { uid in moved[uid].flatMap { newUID[$0] } ?? uid }
+                record.uidValidity = back.targetUIDValidity ?? 0
+            }
         }
     }
 
@@ -433,6 +511,13 @@ public final class PlanExecutor {
             return
         }
         if action.uidValidity != live { throw IMAPError.mailboxChanged }
+    }
+
+    /// The same check on the mailbox a move went to.
+    private func guardTarget(_ status: MailboxStatus, of move: CleanupAction) throws {
+        if let live = status.uidValidity, move.targetUIDValidity != 0, live != move.targetUIDValidity {
+            throw IMAPError.mailboxChanged
+        }
     }
 
     private func guardUIDValidity(_ status: MailboxStatus, account: MailAccount, mailbox: String) throws {
@@ -520,6 +605,7 @@ public final class PlanExecutor {
     /// is undoable once confirmed; a MOVE only when the server said where the
     /// messages went (COPYUID), because undo has to find them there.
     private func settle(_ action: CleanupAction, confirmed: [UInt32], moved: MoveResult?) {
+        let confirmed = moved == nil ? confirmed : Set(confirmed).sorted()
         action.uids = confirmed
         action.errorMessage = nil
         guard !confirmed.isEmpty else { action.isUndoable = false; return }
@@ -545,13 +631,14 @@ public final class PlanExecutor {
     /// Flags the affected headers and adjusts the sender's profile row. Fetches
     /// by UID in chunks rather than loading the whole account.
     /// The facts the guard needs, fetched by UID in chunks.
-    private func facts(for uids: [UInt32], in account: MailAccount) -> [SweepGuard.MessageFacts] {
+    /// A UID only means something within its mailbox, so that is part of the match.
+    private func facts(for uids: [UInt32], in account: MailAccount, mailbox: String) -> [SweepGuard.MessageFacts] {
         let accountID = account.id
         var out: [SweepGuard.MessageFacts] = []
         out.reserveCapacity(uids.count)
         for start in stride(from: 0, to: uids.count, by: 400) {
             let chunk = Array(uids[start..<min(start + 400, uids.count)])
-            var descriptor = FetchDescriptor<MessageHeader>(predicate: #Predicate { $0.accountID == accountID && chunk.contains($0.uid) })
+            var descriptor = FetchDescriptor<MessageHeader>(predicate: #Predicate { $0.accountID == accountID && $0.mailbox == mailbox && chunk.contains($0.uid) })
             descriptor.propertiesToFetch = [\.uid, \.subject, \.isFlagged, \.importanceRaw, \.receivedAt]
             for message in (try? modelContext.fetch(descriptor)) ?? [] {
                 out.append(.init(uid: message.uid, subject: message.subject, isFlagged: message.isFlagged,
@@ -561,12 +648,12 @@ public final class PlanExecutor {
         return out
     }
 
-    private func markSwept(uids: [UInt32], in account: MailAccount, swept: Bool, address: String) {
+    private func markSwept(uids: [UInt32], in account: MailAccount, mailbox: String, swept: Bool, address: String) {
         let accountID = account.id
         for start in stride(from: 0, to: uids.count, by: 400) {
             let chunk = Array(uids[start..<min(start + 400, uids.count)])
             let descriptor = FetchDescriptor<MessageHeader>(
-                predicate: #Predicate { $0.accountID == accountID && chunk.contains($0.uid) }
+                predicate: #Predicate { $0.accountID == accountID && $0.mailbox == mailbox && chunk.contains($0.uid) }
             )
             for message in (try? modelContext.fetch(descriptor)) ?? [] {
                 message.isSweptLocally = swept

@@ -29,6 +29,17 @@ struct ParserTests {
         #expect(update?.isInInbox == false, "no \\Inbox label means archived")
     }
 
+    @Test func itemNamesInAnyCaseAreReadButNotInsideALabel() throws {
+        let lower = try #require(IMAPResponseParser.parseFlagsLine("* 4 fetch (uid 77 flags (\\seen \\Flagged))"))
+        #expect(lower.uid == 77 && !lower.isUnread && lower.isFlagged)
+        for labels in [#"("Fluid 5" "my uid 5" "flags (\\Seen)")"#, #"(uid 5)"#, #"("a\" uid 5")"#, #"("b) (uid 5" "c)")"#] {
+            let update = try #require(IMAPResponseParser.parseFlagsLine("* 4 FETCH (X-GM-LABELS \(labels) UID 77 FLAGS ())"))
+            #expect(update.uid == 77 && update.isUnread, "\(labels)")
+        }
+        let labelled = IMAPResponseParser.parseFlagsLine(#"* 1 fetch (uid 7 flags (\Seen) x-gm-labels ("Work" \Inbox))"#)
+        #expect(labelled?.gmailLabels == ["Work", "\\Inbox"])
+    }
+
     @Test func parsesExistsAndCapability() {
         #expect(IMAPResponseParser.parseExists("* 40213 EXISTS") == 40213)
         #expect(IMAPResponseParser.parseExists("* 0 RECENT") == nil)
@@ -192,6 +203,11 @@ struct LiteralSectionTests {
         let sections = IMAPResponseParser.literalSections(line)
         #expect(sections.map(\.name) == ["BODY[TEXT]<0>", "BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)]"])
         #expect(sections.first?.data == Data("body".utf8))
+    }
+
+    @Test func readsSectionNamesInAnyCase() {
+        let line = IMAPLine(text: "* 2 fetch (uid 20 body[text]<0> {4})", literals: [Data("body".utf8)])
+        #expect(IMAPResponseParser.literalSections(line).map(\.name) == ["BODY[TEXT]<0>"])
     }
 
     @Test func aSectionSentAsNILIsSkippedRatherThanShiftingTheRest() {

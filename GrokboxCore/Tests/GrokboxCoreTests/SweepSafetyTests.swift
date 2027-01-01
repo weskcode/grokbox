@@ -153,20 +153,371 @@ struct SweepSafetyTests {
         #expect(seen() == before)
     }
 
+    enum MoveTo: CaseIterable { case folder, archive, trash, gmailTrash }
+
+    /// Sweeps one sender with mark-read and a move, on a mailbox where half of
+    /// that mail was read before. `unread` names the swept mail that is unread in
+    /// a mailbox by sender, subject and date, because a move changes the UIDs.
+    private func sweepWithMove(_ to: MoveTo, reportsNewUIDs: Bool = true) async throws
+        -> (container: ModelContainer, account: MailAccount, mailbox: DemoMailbox, from: String, unread: (String) -> Set<String>, before: Set<String>,
+            executor: PlanExecutor, mark: CleanupAction, move: CleanupAction) {
+        let (container, account, mailbox, basePlan) = try await setUp(flavor: to == .gmailTrash ? .gmail : .generic(delimiter: "/", inboxPrefix: false))
+        var item = try #require(basePlan.items.first { $0.cluster.pendingUIDs.count >= 4 })
+        item.markRead = true
+        item.disposition = switch to {
+        case .folder: .fileIntoFolders
+        case .archive: .archiveOnly
+        case .trash, .gmailTrash: .trash
+        }
+        let from = item.cluster.mailbox
+        let uids = item.cluster.pendingUIDs.sorted()
+        mailbox.store(in: from, uids: Set(uids), add: true, flags: ["\\Seen"])
+        mailbox.store(in: from, uids: Set(uids.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)), add: false, flags: ["\\Seen"])
+        // The plan lists UIDs in no particular order.
+        item.cluster.uids = uids.reversed()
+        mailbox.reportsNewUIDs = reportsNewUIDs
+
+        let name = { (message: DemoMailServer.Message) in "\(message.fromAddress) \(message.subject) \(message.date)" }
+        let swept = Set(mailbox.messages(in: from).filter { uids.contains($0.uid) }.map(name))
+        try #require(swept.count == uids.count, "each swept message can be told apart")
+        let unread = { (place: String) in
+            Set(mailbox.messages(in: place).filter { !$0.flags.contains("\\Seen") }.map(name)).intersection(swept)
+        }
+        let before = unread(from)
+        let executor = PlanExecutor(modelContext: container.mainContext)
+        await executor.apply(CleanupPlan(items: [item]), to: account, recordRules: false, guarded: false)
+        guard case .finished = executor.phase else { throw IndexFailed(phase: executor.phase.label) }
+        let actions = try container.mainContext.fetch(FetchDescriptor<CleanupAction>())
+        let mark = try #require(actions.first { $0.kind == .markRead })
+        let move = try #require(actions.first { $0.targetMailbox != nil })
+        try #require(before.count >= 2 && mark.uids.count < move.uids.count)
+        let target = try #require(move.targetMailbox)
+        #expect(unread(from).isEmpty && unread(target).isEmpty)
+        return (container, account, mailbox, from, unread, before, executor, mark, move)
+    }
+
+    /// The move gives the mail new UIDs in another mailbox, so undoing "Mark
+    /// read" by the old ones changed nothing and still reported success.
+    @Test(arguments: MoveTo.allCases)
+    func undoingMarkReadFindsMailThatWasMoved(to: MoveTo) async throws {
+        let s = try await sweepWithMove(to)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        await s.executor.undo(s.mark, on: s.account)
+        #expect(s.mark.isUndone, "\(s.executor.phase.label)")
+        let target = try #require(s.move.targetMailbox)
+        #expect(s.unread(target) == s.before)
+        await s.executor.undo(s.move, on: s.account)
+        #expect(s.move.isUndone, "\(s.executor.phase.label)")
+        #expect(s.unread(s.from) == s.before)
+    }
+
+    /// Moved back, the mail has new UIDs a second time.
+    @Test(arguments: MoveTo.allCases)
+    func undoingMarkReadFindsMailThatWasMovedBack(to: MoveTo) async throws {
+        let s = try await sweepWithMove(to)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        // New mail takes the highest UID, so the old UIDs cannot come back.
+        s.mailbox.store(in: s.from, uids: Set(s.mailbox.messages(in: s.from).map(\.uid)), add: true, flags: ["\\Seen"])
+        await s.executor.undo(s.move, on: s.account)
+        #expect(s.move.isUndone, "\(s.executor.phase.label)")
+        await s.executor.undo(s.mark, on: s.account)
+        #expect(s.mark.isUndone, "\(s.executor.phase.label)")
+        #expect(s.unread(s.from) == s.before)
+        #expect(s.mailbox.messages(in: s.from).filter { !$0.flags.contains("\\Seen") }.count == s.before.count, "nobody else's mail was touched")
+    }
+
+    @Test func undoingMarkReadSaysSoWhenTheMoveHidTheMail() async throws {
+        let s = try await sweepWithMove(.archive, reportsNewUIDs: false)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        await s.executor.undo(s.mark, on: s.account)
+        guard case .failed(let why) = s.executor.phase else { Issue.record("reported \(s.executor.phase.label)"); return }
+        #expect(why.contains("no record of where they went"))
+        #expect(!s.mark.isUndone)
+    }
+
+    @Test func undoingMarkReadIsWithdrawnWhenTheWayBackHidTheMail() async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mailbox.reportsNewUIDs = false
+        await s.executor.undo(s.move, on: s.account)
+        #expect(s.move.isUndone)
+        #expect(!s.mark.isUndoable)
+        #expect(s.mark.errorMessage?.contains("didn't say where") == true)
+    }
+
+    /// The way back can only fail to say where the mail is. A record that was
+    /// already withdrawn keeps the reason that came first.
+    @Test func aWithdrawnMarkReadKeepsItsFirstReason() async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mark.isUndoable = false
+        s.mark.errorMessage = "first reason"
+        s.mailbox.reportsNewUIDs = false
+        await s.executor.undo(s.move, on: s.account)
+        #expect(s.move.isUndone)
+        #expect(s.mark.errorMessage == "first reason")
+    }
+
+    /// A server accepts a change to a UID it no longer has.
+    @Test(arguments: MoveTo.allCases)
+    func undoingMarkReadSaysSoWhenTheMailHasLeftSince(to: MoveTo) async throws {
+        let s = try await sweepWithMove(to)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        let target = try #require(s.move.targetMailbox)
+        let marked = s.mark.uids.compactMap { s.move.movedUIDs[$0] }
+        s.mailbox.move(from: target, uids: Set(marked.dropLast()), to: "Elsewhere")
+        await s.executor.undo(s.mark, on: s.account)
+        #expect(s.mark.isUndone)
+        let gone = marked.count - 1
+        #expect(s.executor.phase.label.contains("\(gone) \(gone == 1 ? "message is" : "messages are") no longer where Grokbox left them"))
+
+        s.mark.undoneAt = nil
+        s.mailbox.move(from: target, uids: Set(marked), to: "Elsewhere")
+        await s.executor.undo(s.mark, on: s.account)
+        guard case .failed(let why) = s.executor.phase else { Issue.record("reported \(s.executor.phase.label)"); return }
+        #expect(why.contains("no longer where Grokbox left them"))
+        #expect(!s.mark.isUndone)
+    }
+
+    /// An older version undid the move and left the old UIDs on the record.
+    @Test func undoingMarkReadSaysSoWhenItsUIDsAreOutOfDate() async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mailbox.store(in: s.from, uids: Set(s.mailbox.messages(in: s.from).map(\.uid)), add: true, flags: ["\\Seen"])
+        let old = s.mark.uids
+        await s.executor.undo(s.move, on: s.account)
+        s.mark.uids = old
+        await s.executor.undo(s.mark, on: s.account)
+        guard case .failed = s.executor.phase else { Issue.record("reported \(s.executor.phase.label)"); return }
+        #expect(!s.mark.isUndone)
+    }
+
+    /// Renumbered, the target holds other mail under the UIDs on the record.
+    @Test func undoingMarkReadChangesNothingInARenumberedTarget() async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mailbox.uidValidity += 1
+        await s.executor.undo(s.mark, on: s.account)
+        guard case .failed = s.executor.phase else { Issue.record("reported \(s.executor.phase.label)"); return }
+        #expect(!s.mark.isUndone)
+        #expect(s.unread(try #require(s.move.targetMailbox)).isEmpty)
+    }
+
+    /// The mailbox the mail came from was renumbered while the mail was away.
+    @Test(arguments: [false, true])
+    func markReadFollowsMailBackIntoARenumberedMailbox(someStayed: Bool) async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mark.uidValidity = 7
+        s.move.uidValidity = 7
+        if someStayed { s.mark.uids.append(999_999) }
+        await s.executor.undo(s.move, on: s.account)
+        #expect(s.move.isUndone, "\(s.executor.phase.label)")
+        #expect(s.mark.isUndoable == !someStayed)
+        guard !someStayed else {
+            #expect(s.mark.errorMessage?.contains("renumbered") == true)
+            return
+        }
+        await s.executor.undo(s.mark, on: s.account)
+        #expect(s.mark.isUndone, "\(s.executor.phase.label)")
+        #expect(s.unread(s.from) == s.before)
+    }
+
+    /// The server names the messages it moved back, so one that has left does not
+    /// hide where the others are.
+    @Test(arguments: [false, true])
+    func markReadFollowsTheMailThatDidComeBack(markedOneLeft: Bool) async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mailbox.store(in: s.from, uids: Set(s.mailbox.messages(in: s.from).map(\.uid)), add: true, flags: ["\\Seen"])
+        let target = try #require(s.move.targetMailbox)
+        let marked = Set(s.mark.uids.compactMap { s.move.movedUIDs[$0] })
+        let gone = try #require(s.move.targetUIDs.first { marked.contains($0) == markedOneLeft })
+        s.mailbox.move(from: target, uids: [gone], to: "Elsewhere")
+        await s.executor.undo(s.move, on: s.account)
+        #expect(s.move.isUndone)
+        #expect(s.executor.phase.label.contains("1 message is no longer where Grokbox left them"))
+        await s.executor.undo(s.mark, on: s.account)
+        #expect(s.mark.isUndone, "\(s.executor.phase.label)")
+        #expect(s.executor.phase.label.contains("1 message is no longer") == markedOneLeft)
+        #expect(s.unread(s.from).isSubset(of: s.before))
+        #expect(s.unread(s.from).count == s.before.count - (markedOneLeft ? 1 : 0))
+    }
+
+    /// Renumbered, an old UID can be somebody else's mail, so it cannot stay on the record.
+    @Test func markReadIsWithdrawnWhenOneMessageIsLostToARenumberedMailbox() async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mark.uidValidity = 7
+        s.move.uidValidity = 7
+        let gone = try #require(s.move.movedUIDs[s.mark.uids[0]])
+        s.mailbox.move(from: try #require(s.move.targetMailbox), uids: [gone], to: "Elsewhere")
+        await s.executor.undo(s.move, on: s.account)
+        #expect(!s.mark.isUndoable)
+        #expect(s.mark.errorMessage?.contains("renumbered") == true)
+    }
+
+    enum OtherMark: CaseIterable { case otherAccount, elsewhere, renumbered, later, undone }
+
+    /// Mail that comes back only changes the records that describe that mail.
+    @Test(arguments: OtherMark.allCases)
+    func aMoveBackLeavesOtherMarkReadRecordsAlone(other: OtherMark) async throws {
+        let s = try await sweepWithMove(.archive)
+        defer { DemoRegistry.shared.remove(s.account.id) }
+        s.mailbox.store(in: s.from, uids: Set(s.mailbox.messages(in: s.from).map(\.uid)), add: true, flags: ["\\Seen"])
+        let old = s.mark.uids
+        let record = CleanupAction(accountID: other == .otherAccount ? UUID() : s.account.id, kind: .markRead, senderAddress: "", senderName: "",
+                                   mailbox: other == .elsewhere ? "Sent" : s.from, uids: old, isUndoable: true,
+                                   uidValidity: other == .renumbered ? 7 : s.mark.uidValidity)
+        record.performedAt = other == .later ? s.move.performedAt.addingTimeInterval(60) : s.mark.performedAt
+        if other == .undone { record.undoneAt = Date() }
+        s.container.mainContext.insert(record)
+        try s.container.mainContext.save()
+        await s.executor.undo(s.move, on: s.account)
+        try #require(s.mark.uids != old, "the record of this mail did change")
+        #expect(record.uids == old && record.isUndoable)
+    }
+
+    enum OtherMove: CaseIterable { case earlier, undone, renumbered, elsewhere, otherAccount }
+
+    /// Only a move that still stands, made since, from the same mailbox under
+    /// the same numbering, says anything about where the marked mail is.
+    @Test(arguments: OtherMove.allCases)
+    func undoingMarkReadIgnoresMovesOfOtherMail(other: OtherMove) async throws {
+        let (container, account, mailbox, basePlan) = try await setUp(flavor: .generic(delimiter: "/", inboxPrefix: false))
+        defer { DemoRegistry.shared.remove(account.id) }
+        var item = basePlan.items[0]
+        item.markRead = true
+        item.archive = false
+        let uids = Set(item.cluster.pendingUIDs)
+        mailbox.store(in: "INBOX", uids: uids, add: false, flags: ["\\Seen"])
+        let context = container.mainContext
+        let executor = PlanExecutor(modelContext: context)
+        await executor.apply(CleanupPlan(items: [item]), to: account, recordRules: false, guarded: false)
+        let mark = try #require(try context.fetch(FetchDescriptor<CleanupAction>()).first { $0.kind == .markRead })
+
+        let move = CleanupAction(accountID: other == .otherAccount ? UUID() : account.id, kind: .archive, senderAddress: "", senderName: "",
+                                 mailbox: other == .elsewhere ? "Sent" : "INBOX", uids: mark.uids, isUndoable: true,
+                                 uidValidity: other == .renumbered ? 7 : mark.uidValidity)
+        move.targetMailbox = "Archive"
+        move.targetUIDs = mark.uids.indices.map { UInt32($0 + 1) }
+        if other == .earlier { move.performedAt = mark.performedAt.addingTimeInterval(-60) }
+        if other == .undone { move.undoneAt = Date() }
+        context.insert(move)
+        try context.save()
+
+        await executor.undo(mark, on: account)
+        #expect(mark.isUndone, "\(executor.phase.label)")
+        #expect(mailbox.messages(in: "INBOX").filter { uids.contains($0.uid) }.allSatisfy { !$0.flags.contains("\\Seen") })
+    }
+
+    /// Records from before this version list their UIDs in the plan's order.
+    @Test func aMovePairsItsUIDsInAscendingOrder() {
+        let move = CleanupAction(accountID: UUID(), kind: .archive, senderAddress: "", senderName: "", mailbox: "INBOX", uids: [30, 10, 20], isUndoable: true)
+        move.targetUIDs = [1, 2, 3]
+        #expect(move.movedUIDs == [10: 1, 20: 2, 30: 3])
+    }
+
+    /// The refused move does not say where its mail is, but the later one does.
+    @Test func undoingMarkReadWorksWhenALaterSweepMovedSomeOfTheMail() async throws {
+        let (container, account, mailbox, basePlan) = try await setUp(flavor: .generic(delimiter: "/", inboxPrefix: false))
+        defer { DemoRegistry.shared.remove(account.id) }
+        var item = try #require(basePlan.items.first { $0.cluster.pendingUIDs.count >= 2 })
+        item.markRead = true
+        let uids = item.cluster.pendingUIDs
+        mailbox.store(in: "INBOX", uids: Set(uids), add: false, flags: ["\\Seen"])
+        mailbox.beforeWrite = { write in
+            if write.operation == "MOVE" { throw IMAPError.commandFailed(command: "UID MOVE", response: "NO test refusal") }
+        }
+        let executor = PlanExecutor(modelContext: container.mainContext)
+        await executor.apply(CleanupPlan(items: [item]), to: account, recordRules: false, guarded: false)
+        mailbox.beforeWrite = nil
+        item.markRead = false
+        item.cluster.uids = [uids[0]]
+        await executor.apply(CleanupPlan(items: [item]), to: account, recordRules: false, guarded: false)
+
+        let actions = try container.mainContext.fetch(FetchDescriptor<CleanupAction>())
+        let mark = try #require(actions.first { $0.kind == .markRead })
+        let moved = try #require(actions.first { !$0.movedUIDs.isEmpty })
+        #expect(moved.uids == [uids[0]])
+        await executor.undo(mark, on: account)
+        #expect(mark.isUndone, "\(executor.phase.label)")
+        let target = try #require(moved.targetMailbox)
+        let unread = { (place: String) in Set(mailbox.messages(in: place).filter { !$0.flags.contains("\\Seen") }.map(\.uid)) }
+        #expect(unread(target).isSuperset(of: moved.targetUIDs))
+        #expect(unread("INBOX").isSuperset(of: uids.dropFirst()))
+    }
+
+    /// A refused move leaves the mail in place, so its old UIDs still hold, also
+    /// when another app has taken one message away since.
+    @Test(arguments: [false, true])
+    func undoingMarkReadWorksWhenTheMoveWasRefused(oneLeft: Bool) async throws {
+        let (container, account, mailbox, basePlan) = try await setUp(flavor: .generic(delimiter: "/", inboxPrefix: false))
+        defer { DemoRegistry.shared.remove(account.id) }
+        var item = basePlan.items[0]
+        item.markRead = true
+        let uids = Set(item.cluster.pendingUIDs)
+        mailbox.store(in: "INBOX", uids: uids, add: false, flags: ["\\Seen"])
+        mailbox.beforeWrite = { write in
+            if write.operation == "MOVE" { throw IMAPError.commandFailed(command: "UID MOVE", response: "NO test refusal") }
+        }
+        let executor = PlanExecutor(modelContext: container.mainContext)
+        await executor.apply(CleanupPlan(items: [item]), to: account, recordRules: false, guarded: false)
+        let mark = try #require(try container.mainContext.fetch(FetchDescriptor<CleanupAction>()).first { $0.kind == .markRead })
+        try #require(mark.uids.count >= 2)
+        if oneLeft { mailbox.move(from: "INBOX", uids: [mark.uids[0]], to: "Elsewhere") }
+        await executor.undo(mark, on: account)
+        #expect(mark.isUndone, "\(executor.phase.label)")
+        #expect(executor.phase.label.contains("1 message is no longer") == oneLeft)
+        #expect(mailbox.messages(in: "INBOX").filter { uids.contains($0.uid) }.allSatisfy { !$0.flags.contains("\\Seen") })
+    }
+
+    /// Two mailboxes can each have a message with the same UID. The guard must
+    /// judge the one being swept, and only that one is marked swept.
+    @Test func aUIDIsOnlyMatchedInItsOwnMailbox() async throws {
+        let (container, account, mailbox, basePlan) = try await setUp(flavor: .generic(delimiter: "/", inboxPrefix: false))
+        defer { DemoRegistry.shared.remove(account.id) }
+        let context = container.mainContext
+        var item = try #require(basePlan.items.first { $0.cluster.pendingUIDs.count >= 2 })
+        let flagged = item.cluster.pendingUIDs[0], plain = item.cluster.pendingUIDs[1]
+        item.cluster.uids = [flagged, plain]
+        let accountID = account.id
+        for row in try context.fetch(FetchDescriptor<MessageHeader>(predicate: #Predicate { $0.accountID == accountID })) where [flagged, plain].contains(row.uid) {
+            row.subject = "Sale"
+            row.isFlagged = row.uid == flagged
+        }
+        let others = [flagged, plain].map { uid in
+            MessageHeader(accountID: account.id, uid: uid, mailbox: "Archive", subject: "Sale", senderName: "", senderAddress: "other@x.example",
+                          receivedAt: .distantPast, isUnread: true, isFlagged: uid == plain, listUnsubscribe: nil, listUnsubscribePost: nil, listID: nil, messageID: nil)
+        }
+        others.forEach(context.insert)
+        try context.save()
+
+        let executor = PlanExecutor(modelContext: context)
+        await executor.apply(CleanupPlan(items: [item]), to: account, recordRules: false, guarded: true, policy: .thorough)
+        let inbox = Set(mailbox.messages(in: "INBOX").map(\.uid))
+        #expect(inbox.contains(flagged), "held, whatever the other mailbox's message says")
+        #expect(!inbox.contains(plain))
+        #expect(others.allSatisfy { !$0.isSweptLocally })
+        let action = try #require(try context.fetch(FetchDescriptor<CleanupAction>()).first)
+        #expect(action.uids == [plain] && action.heldUIDs == [flagged])
+    }
+
     private enum UnreadCheckFault: CaseIterable { case stop, refused, lostConnection }
 
     /// The sweep asks which mail is unread before it marks any. Whatever goes
     /// wrong there, nothing is marked read for that sender, and only a refusal
-    /// lets the sweep go on to the next one.
-    @Test(arguments: UnreadCheckFault.allCases)
-    private func aFailedUnreadCheckMarksNothing(fault: UnreadCheckFault) async throws {
+    /// lets the sweep go on to the next one. That sender's mail stays where it
+    /// is too: moved now, it would be filed away without the mark it was to get.
+    @Test(arguments: UnreadCheckFault.allCases, [false, true])
+    private func aFailedUnreadCheckMarksAndMovesNothing(fault: UnreadCheckFault, archive: Bool) async throws {
         let (container, account, mailbox, basePlan) = try await setUp()
         defer { DemoRegistry.shared.remove(account.id) }
         var plan = basePlan
         try #require(plan.items.count >= 3)
         for index in plan.items.indices {
             plan.items[index].markRead = true
-            plan.items[index].archive = false
+            plan.items[index].archive = archive
             mailbox.store(in: plan.items[index].cluster.mailbox, uids: Set(plan.items[index].cluster.pendingUIDs), add: false, flags: ["\\Seen"])
         }
         let victim = plan.items[1].cluster
@@ -186,7 +537,11 @@ struct SweepSafetyTests {
         #expect(seen.isSuperset(of: plan.items[0].cluster.pendingUIDs))
         #expect(RuleStore.all(in: container.mainContext)[victim.address] == nil)
         let victimActions = try container.mainContext.fetch(FetchDescriptor<CleanupAction>()).filter { $0.senderAddress == victim.address }
-        #expect(victimActions.allSatisfy { !$0.isUndoable })
+        #expect(victimActions.allSatisfy { !$0.isUndoable && $0.kind == .markRead })
+        #expect(Set(mailbox.messages(in: "INBOX").map(\.uid)).isSuperset(of: victim.pendingUIDs))
+        let address = victim.address
+        let rows = try container.mainContext.fetch(FetchDescriptor<MessageHeader>(predicate: #Predicate { $0.senderAddress == address }))
+        #expect(rows.allSatisfy { !$0.isSweptLocally })
         let later = plan.items.dropFirst(2).flatMap(\.cluster.pendingUIDs)
         if fault == .refused {
             #expect(seen.isSuperset(of: later), "the other senders still go through")
